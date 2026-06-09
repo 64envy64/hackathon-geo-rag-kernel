@@ -153,3 +153,43 @@ pages:
     expected_numbers: ["0,004"]
     expected_terms: ["пористост", "проницаемост"]
     verified: true
+
+  # ── Added 2026-06-09 (MVP build): more born-digital REPORT pages → wider real-CER base.
+  #    Gold = publisher text layer (allowed by ocr_gold/README protocol; NOT LLM-generated).
+  - id: C_p02
+    doc: C
+    pdf_page: 2
+    printed_page: null
+    risk_tags: [dense_text]
+    reason: "плотный текст: методы опробования, баженовская свита (born-digital CER)"
+    expected_terms: ["баженовск"]
+    verified: true
+
+  - id: C_p05
+    doc: C
+    pdf_page: 5
+    printed_page: null
+    risk_tags: [table, numeric_table, merged_cells]
+    reason: "Таблица 1: ФЕС по литотипам (пористость 1,03/3,33%; проницаемость 0,09/0,61 мД)"
+    expected_table: true
+    expected_numbers: ["1,03", "3,33", "0,61"]
+    expected_terms: ["литотип", "пористость"]
+    verified: true
+
+  - id: C_p15
+    doc: C
+    pdf_page: 15
+    printed_page: null
+    risk_tags: [dense_text, latin_mixed]
+    reason: "текст с латинскими вкраплениями (Monterey), кислотная обработка"
+    expected_terms: ["Monterey", "скважин"]
+    verified: true
+
+  - id: C_p19
+    doc: C
+    pdf_page: 19
+    printed_page: null
+    risk_tags: [references, latin_mixed, dense_text]
+    reason: "список литературы: смешанная кириллица/латиница, фамилии, годы"
+    expected_terms: ["Litvin"]
+    verified: true
