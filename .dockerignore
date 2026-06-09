@@ -1,0 +1,19 @@
+# Keep the build context lean and prevent heavy/secret artifacts leaking into COPY layers.
+**/__pycache__/
+**/*.pyc
+.venv/
+**/node_modules/
+frontend/react/dist/
+frontend/dist/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.git/
+.env
+volumes/
+data/uploads/
+data/rendered/
+data/eval/ocr_pages_rendered/
+reports/

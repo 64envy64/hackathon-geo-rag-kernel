@@ -1,0 +1,11 @@
+# OCR routing for ingestion — which engine handles each content route.
+# Populate from the APPROVED bake-off report (reports/ocr_bakeoff_*.md, the `Routes` section).
+#   value = engine name (e.g. "paddleocr-vl", "mineru2.5", "deepseek-ocr-2", "tesseract-rus")
+#         | "auto"  -> first operational engine on this machine
+#         | null    -> route disabled (skip)
+# Default below = text-only baseline (Tesseract via auto), table/figure routes off until a real
+# bake-off + GPU engines pick them. The pipeline merges whatever routes produce output.
+
+text_ocr: auto
+table_formula: null
+figure_vlm: null

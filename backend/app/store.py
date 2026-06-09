@@ -1,0 +1,70 @@
+"""In-memory store for the skeleton (documents, jobs, facts) + local-fs blob storage.
+Swap for Postgres/SQLAlchemy + a Storage Protocol impl behind the same methods later."""
+from __future__ import annotations
+
+import hashlib
+import uuid
+from pathlib import Path
+
+from app.schemas.documents import Document
+from app.schemas.facts import Fact
+from app.schemas.jobs import Job
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class InMemoryStore:
+    def __init__(self, data_dir: str = "data") -> None:
+        self.data_dir = Path(data_dir)
+        (self.data_dir / "uploads").mkdir(parents=True, exist_ok=True)
+        self.documents: dict[str, Document] = {}
+        self.jobs: dict[str, Job] = {}
+        self.facts: list[Fact] = []
+        self._sha_index: dict[str, str] = {}  # sha256 -> doc_id (dedup)
+
+    # documents
+    def find_by_sha(self, sha: str) -> str | None:
+        return self._sha_index.get(sha)
+
+    def save_document(self, doc: Document) -> None:
+        self.documents[doc.doc_id] = doc
+        self._sha_index[doc.sha256] = doc.doc_id
+
+    def get_document(self, doc_id: str) -> Document | None:
+        return self.documents.get(doc_id)
+
+    def list_documents(self) -> list[Document]:
+        return list(self.documents.values())
+
+    def save_blob(self, doc_id: str, filename: str, data: bytes) -> str:
+        path = self.data_dir / "uploads" / f"{doc_id}_{filename}"
+        path.write_bytes(data)
+        return f"file://{path.resolve()}"
+
+    # jobs
+    def save_job(self, job: Job) -> None:
+        self.jobs[job.job_id] = job
+
+    def get_job(self, job_id: str) -> Job | None:
+        return self.jobs.get(job_id)
+
+    # facts
+    def add_facts(self, facts: list[Fact]) -> None:
+        self.facts.extend(facts)
+
+
+_store: InMemoryStore | None = None
+
+
+def get_store() -> InMemoryStore:
+    global _store
+    if _store is None:
+        from app.settings import get_settings
+        _store = InMemoryStore(get_settings().resolved_data_dir)
+    return _store

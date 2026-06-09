@@ -1,0 +1,79 @@
+# Two profiles by INTENT (not cpu/gpu — avoids "cpu profile does remote inference" confusion):
+#   --profile remote : no vLLM container; LLM/VLM via OpenRouter open-weight. Runs on any laptop.
+#                      Set INFERENCE_MODE=remote in .env.
+#   --profile local  : adds vLLM (GPU reserved); zero egress. Set INFERENCE_MODE=local in .env.
+# Infra (postgres/redis/qdrant/neo4j) runs in BOTH profiles.
+#
+#   docker compose --profile remote up --build      # default demo, no GPU/keys needed for skeleton
+#   docker compose --profile local  up --build      # zero-egress, needs NVIDIA GPU
+
+name: kernel
+
+x-infra-profiles: &infra-profiles ["remote", "local"]
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    profiles: *infra-profiles
+    env_file: .env
+    ports: ["8000:8000"]
+    depends_on: [postgres, redis, qdrant, neo4j]
+    volumes:
+      - ./data:/app/data
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    profiles: *infra-profiles
+    env_file: .env
+    depends_on: [redis, qdrant, neo4j]
+    volumes:
+      - ./data:/app/data
+    command: python -m app.workers.run   # Dramatiq actors (wired with `stores` extra)
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: *infra-profiles
+    environment:
+      POSTGRES_USER: kernel
+      POSTGRES_PASSWORD: kernel
+      POSTGRES_DB: kernel
+    volumes: ["./volumes/pgdata:/var/lib/postgresql/data"]
+    ports: ["5432:5432"]
+
+  redis:
+    image: redis:7-alpine
+    profiles: *infra-profiles
+    ports: ["6379:6379"]
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    profiles: *infra-profiles
+    volumes: ["./volumes/qdrant_storage:/qdrant/storage"]
+    ports: ["6333:6333"]
+
+  neo4j:
+    image: neo4j:5-community
+    profiles: *infra-profiles
+    environment:
+      NEO4J_AUTH: neo4j/kernelpass
+    volumes: ["./volumes/neo4j:/data"]
+    ports: ["7474:7474", "7687:7687"]
+
+  # Local zero-egress inference (GPU). Only in the `local` profile.
+  vllm:
+    image: vllm/vllm-openai:latest
+    profiles: ["local"]
+    command: ["--model", "Qwen/Qwen3-32B", "--max-model-len", "32768"]
+    ports: ["8001:8000"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: ["gpu"]

@@ -1,0 +1,51 @@
+[project]
+name = "kernel"
+version = "0.1.0"
+description = "Kernel — open-weight, on-prem Document-AI + RAG/GraphRAG for subsurface geology"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+
+# Base deps are intentionally LIGHT so the skeleton runs with one command,
+# no GPU, no API keys, no network (NO_NETWORK=true). Heavy ML deps live in extras.
+# COMPLIANCE: no extra may pull a forbidden package (openai/anthropic/cohere/...).
+# vLLM is an EXTERNAL container (compose), NOT a python dep — vllm depends on `openai`,
+# which would taint the lock. RAGAS is excluded for the same reason (pulls langchain-openai).
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "httpx>=0.27",
+    "structlog>=24.1",
+    "pyyaml>=6.0",
+    "python-multipart>=0.0.9",
+    "sse-starlette>=2.1",
+]
+
+[project.optional-dependencies]
+# Document rendering / OCR (Day-1 bake-off plugs in here; OCR engines added as needed)
+ingest = ["pymupdf>=1.24", "pillow>=10.3", "pytesseract>=0.3.10"]
+# Local embeddings / rerank (BGE-M3, bge-reranker). Inference SERVING is the vLLM container.
+embed = ["sentence-transformers>=3.0", "FlagEmbedding>=1.2"]
+# Vector / graph / queue / db clients
+stores = ["qdrant-client>=1.10", "neo4j>=5.20", "redis>=5.0", "dramatiq[redis]>=1.16", "sqlalchemy>=2.0", "psycopg[binary]>=3.1"]
+# Evaluation — custom open-weight metrics ONLY (no ragas/no OpenAI evaluators).
+# Faithfulness judge runs through our ModelGateway against an open-weight model.
+eval = ["rapidfuzz>=3.9", "python-Levenshtein>=0.25"]
+dev = ["pytest>=8.2", "pytest-asyncio>=0.23", "ruff>=0.5", "anyio>=4.4"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+asyncio_mode = "auto"
+testpaths = ["backend/tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend/app"]

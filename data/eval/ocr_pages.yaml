@@ -1,0 +1,155 @@
+# OCR bake-off manifest — FIXED, risk-covering page set (not random).
+# pdf_page = 1-indexed PDF page (what the system renders/cites).
+# printed_page = number printed on the page (offset verified for B: pdf-1).
+# verified = whether the figure/table identity was confirmed at high-res by a human.
+# expected_numbers/expected_terms = discrete, eye-verified facts used for exact-match metric.
+#   These are NOT full-text gold. Full-text gold lives in data/eval/ocr_gold/<id>.txt and
+#   MUST be transcribed by a human (no LLM-generated gold) — see ocr_gold/README.md.
+
+corpus:
+  search_dirs: ["..", "data/samples"]   # where to find the PDFs (parent dir, then bundled)
+  docs:
+    A:
+      filename: "geokniga-geologiya-i-geohimiya-nefti-i-gaza.img.pdf"
+      title: "Галкин & Кочнева, Геология и геохимия нефти и газа, ПНИПУ 2012 (173 стр.)"
+    B:
+      filename: "geokniga-geologiya-i-geohimiya-nefti-i-gaza_6.img.pdf"
+      title: "Классический учебник (зелёная обложка) (288 стр.)"
+    C:
+      filename: "ngtp_36_2015_palyanovskoye_bazhenov.pdf"
+      title: "REPORT — НГТП 36/2015, Пальяновское/баженовская свита (open access, born-digital)"
+
+render:
+  dpi: 216
+
+pages:
+  - id: A_p004
+    doc: A
+    pdf_page: 4
+    printed_page: null
+    risk_tags: [toc, dotted_leaders, list]
+    reason: "оглавление с лидер-точками — НЕ должно уходить в table-head (ловушка)"
+    verified: true
+
+  - id: A_p006
+    doc: A
+    pdf_page: 6
+    printed_page: null
+    risk_tags: [text, dates, proper_nouns]
+    reason: "введение; факты-числа (Дрейк 1859, глубина 21 м)"
+    expected_numbers: ["1859", "21"]
+    expected_terms: ["прикладная наука"]
+    verified: true
+
+  - id: A_p026
+    doc: A
+    pdf_page: 26
+    printed_page: null
+    risk_tags: [formula, text]
+    reason: "удельная поверхность пор: формула S = Sпор/Vобразца"
+    expected_formula: true
+    verified: true
+
+  - id: A_p050
+    doc: A
+    pdf_page: 50
+    printed_page: null
+    risk_tags: [dense_text]
+    reason: "плотный одноколоночный текст про фильтрацию/коллекторы"
+    verified: true
+
+  - id: A_p100
+    doc: A
+    pdf_page: 100
+    printed_page: null
+    risk_tags: [text, proper_nouns, regions]
+    reason: "регионы/бассейны размещения месторождений газа"
+    expected_terms: ["бассейн"]
+    verified: true
+
+  - id: B_p057
+    doc: B
+    pdf_page: 57
+    printed_page: 56
+    risk_tags: [figure, stratigraphic_column]
+    reason: "фигуро-насыщенная страница (стратиграфическая колонка/схема)"
+    verified: false   # figure identity not re-confirmed at high-res
+
+  - id: B_p100
+    doc: B
+    pdf_page: 100
+    printed_page: 99
+    risk_tags: [figure, cross_section, text]
+    reason: "врезанные разрезы (Рис.48 Биби-Эйбат, Рис.49 Бузовны) + текст"
+    verified: true
+
+  - id: B_p101
+    doc: B
+    pdf_page: 101
+    printed_page: 100
+    risk_tags: [figure, map, cross_section, caption]
+    reason: "Рис.50 Литтон-Спрингс: структурная карта + геол. разрез"
+    expected_terms: ["Литтон-Спрингс", "структурная карта", "геологический разрез"]
+    verified: true
+
+  - id: B_p113
+    doc: B
+    pdf_page: 113
+    printed_page: 112
+    risk_tags: [table, merged_cells, classification]
+    reason: "Таблица 5: классификация зон нефтегазонакопления, merged cells"
+    expected_table: true
+    expected_terms: ["структурн", "литологическ", "класс"]
+    verified: true
+
+  - id: B_p150
+    doc: B
+    pdf_page: 150
+    printed_page: 149
+    risk_tags: [dense_text]
+    reason: "плотный текст, ниже контраст (старый скан)"
+    verified: true
+
+  - id: B_p273
+    doc: B
+    pdf_page: 273
+    printed_page: 272
+    risk_tags: [table, numeric_table]
+    reason: "Таблица 18: состав газа (в %); числовой lookup"
+    expected_table: true
+    expected_numbers: ["98,50"]
+    # "CH" = латинский химический символ метана (CH4); gold должен быть в латинице, не "СН"
+    expected_terms: ["CH", "Уренгойское"]
+    verified: true
+
+  # ── REPORT (NGTP 36/2015) — born-digital, so gold = PUBLISHER text layer (not human/LLM/OCR).
+  #    Lets the bake-off compute REAL Tesseract CER on a Russian field report. See ocr_gold/README.
+  - id: C_p06
+    doc: C
+    pdf_page: 6
+    printed_page: null
+    risk_tags: [text]
+    reason: "плотный текст о литотипах баженовской свиты (толщина 10 м)"
+    expected_numbers: ["10"]
+    expected_terms: ["литотип"]
+    verified: true
+
+  - id: C_p09
+    doc: C
+    pdf_page: 9
+    printed_page: null
+    risk_tags: [text, well_refs, numeric]
+    reason: "скв. 153, глубина 2665,65 м; проницаемость 3,3 мД (промысловые числа+скважины)"
+    expected_numbers: ["2665,65", "3,3"]
+    expected_terms: ["скв", "проницаемост"]
+    verified: true
+
+  - id: C_p11
+    doc: C
+    pdf_page: 11
+    printed_page: null
+    risk_tags: [text, numeric]
+    reason: "пористость 2%, проницаемость 0,004 мД (числа+единицы)"
+    expected_numbers: ["0,004"]
+    expected_terms: ["пористост", "проницаемост"]
+    verified: true

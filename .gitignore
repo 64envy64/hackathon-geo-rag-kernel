@@ -1,0 +1,72 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Model weights & caches
+models/
+*.safetensors
+*.gguf
+*.bin
+.cache/
+hf_cache/
+huggingface/
+.paddleocr/
+.deepseek/
+
+# Pipeline artifacts (idempotent, regenerated)
+data/rendered/
+data/pages/
+data/ocr/
+data/crops/
+data/artifacts/
+data/eval/ocr_pages_rendered/
+*.ocr.json
+
+# Uploaded / sample documents (corpus is sourced separately, see README)
+data/uploads/
+data/samples/*.pdf
+data/samples/*.djvu
+data/samples/*.docx
+
+# Service volumes
+volumes/
+qdrant_storage/
+neo4j/
+pgdata/
+redis/
+
+# Secrets & local config
+.env
+.env.local
+*.key
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Test / tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend (added later)
+node_modules/
+frontend/dist/
+
+# React viewer build
+frontend/react/dist/
+frontend/react/node_modules/
+
+# Generated reports (OCR bake-off + eval ladder; timestamped artifacts)
+reports/

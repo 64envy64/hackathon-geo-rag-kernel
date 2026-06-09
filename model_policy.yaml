@@ -1,0 +1,85 @@
+# Provider-policy-as-code. The ModelGateway preflight resolves a route from this table.
+# Selection key is the TUPLE {model_id, provider, modalities, structured_outputs, zdr, egress},
+# NOT the model_id alone — because the same model behaves differently per provider/endpoint.
+#
+# `endpoints[]` capabilities should be REFRESHED from the OpenRouter Models API at startup
+# (input_modalities / supported_parameters / context_length / zdr). The values below are a
+# verified seed (June 2026) so the offline skeleton has a real routing table to test against.
+#
+# FORBIDDEN are rejected even if mistakenly added to endpoints[] (defense in depth).
+
+forbidden_providers: [openai, anthropic, google, google-vertex, cohere, mistral]
+forbidden_model_substrings: [gpt-4, gpt-5, gpt-oss, chatgpt, "o1-", "o3-", claude, gemini, "command-r", mistral-large, mistral-medium]
+
+# Preferred provider per model when several endpoints qualify (a HINT, not a hardcode).
+preferred_providers:
+  deepseek/deepseek-v4-flash: deepinfra   # has structured_outputs; Baidu endpoint does not
+
+endpoints:
+  # ── Remote (OpenRouter open-weight) ──────────────────────────────────────
+  - model_id: deepseek/deepseek-v4-flash
+    provider: deepinfra
+    modalities: [text]
+    structured_outputs: true
+    context_length: 1000000
+    zdr: true
+    egress: remote
+    role: [answer, extract, judge]
+  - model_id: deepseek/deepseek-v4-flash
+    provider: baidu
+    modalities: [text]
+    structured_outputs: false          # preflight must EXCLUDE this when structured output required
+    context_length: 1000000
+    zdr: false
+    egress: remote
+    role: [answer]
+  - model_id: qwen/qwen3.6-27b
+    provider: deepinfra
+    modalities: [text, image, video]
+    structured_outputs: true
+    context_length: 256000
+    zdr: true
+    egress: remote
+    role: [vlm, caption, ocr_correct, judge]
+  - model_id: qwen/qwen3.6-flash
+    provider: openrouter
+    modalities: [text, image, video]
+    structured_outputs: true
+    context_length: 1000000
+    zdr: false
+    egress: remote
+    role: [vlm, caption]
+  - model_id: google/gemma-3-27b-it      # Gemma weights (open-weight, restricted license) via OpenRouter — NOT Google proprietary API
+    provider: deepinfra
+    modalities: [text, image]
+    structured_outputs: true
+    context_length: 128000
+    zdr: true
+    egress: remote
+    role: [judge]
+
+  # ── Local (vLLM, zero egress) ────────────────────────────────────────────
+  - model_id: Qwen/Qwen3-32B
+    provider: vllm
+    modalities: [text]
+    structured_outputs: true
+    context_length: 131072
+    zdr: true
+    egress: local
+    role: [answer, extract]
+  - model_id: BAAI/bge-m3
+    provider: vllm
+    modalities: [text]
+    structured_outputs: false
+    context_length: 8192
+    zdr: true
+    egress: local
+    role: [embed]
+  - model_id: PaddlePaddle/PaddleOCR-VL
+    provider: vllm
+    modalities: [image]
+    structured_outputs: false
+    context_length: 8192
+    zdr: true
+    egress: local
+    role: [ocr]
