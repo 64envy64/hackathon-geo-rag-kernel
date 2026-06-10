@@ -30,6 +30,16 @@ ingest A "data/corpus/geokniga-geologiya-i-geohimiya-nefti-i-gaza.img.pdf" "$A_M
 ingest B "data/corpus/geokniga-geologiya-i-geohimiya-nefti-i-gaza_6.img.pdf" "$B_MAX"
 ingest REPORT "data/samples/ngtp_36_2015_palyanovskoye_bazhenov.pdf" "$REPORT_MAX"
 
+# Scenario 3 (TZ §8.2): the open-weight VLM re-reads dense scanned tables the bulk CPU-OCR
+# route can't transcribe (e.g. Табл.18 methane column) and indexes the verbatim transcription
+# as a retrievable chunk + cited fact — so the answer is grounded in real OCR text, nothing
+# hardcoded. Needs the remote VLM route (INFERENCE_MODE=remote + OPENROUTER_API_KEY); skipped
+# (non-fatal) otherwise. Re-runs here so it survives reset_corpus + re-ingest.
+echo ""
+echo "== VLM table-read enrichment (scenario 3) =="
+kernel_run "${EXTRA[@]}" python scripts/index_vlm_table_facts.py \
+  || echo "  (skipped — VLM route unavailable; set INFERENCE_MODE=remote + OPENROUTER_API_KEY)"
+
 echo ""
 echo "Corpus ingest complete. Full A+B on CPU OCR may take hours — plan ahead."
 echo "Eval: bash scripts/eval.sh --questions ../eval_questions.jsonl --docs ../eval_documents.yaml"
