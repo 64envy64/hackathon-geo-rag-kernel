@@ -180,3 +180,30 @@ def test_table_formula_engines_run_only_on_table_formula_pages():
     assert docling.calls == 1
     assert report["engines"]["docling"]["pages"][0]["page_id"] == "tab"
     assert report["routes"]["table_formula"]["engine"] == "docling"
+
+
+def test_rank_by_cer_falls_back_without_gold():
+    from app.services.ocr_bakeoff.run import _rank_by_cer
+
+    cands = [{"engine": "tesseract-rus", "mean_cer": None, "term_match_rate": 0.8,
+              "number_match_rate": 0.5, "mean_latency_ms": 100}]
+    eng, why = _rank_by_cer(cands)
+    assert eng == "tesseract-rus"
+    assert "fallback" in why
+
+
+def test_sync_routes_yaml_writes_files(tmp_path, monkeypatch):
+    from app.services.ocr_bakeoff.run import sync_routes_yaml
+
+    monkeypatch.setattr("app.services.ocr_bakeoff.run.REPO_ROOT", tmp_path)
+    (tmp_path / "data").mkdir()
+    report = {"routes": {
+        "text_ocr": {"engine": "tesseract-rus"},
+        "table_formula": {"engine": "tesseract-table"},
+        "figure_vlm": {"engine": None},
+    }}
+    chosen = sync_routes_yaml(report)
+    assert chosen["text_ocr"] == "tesseract-rus"
+    assert (tmp_path / "data" / "ocr_routes.yaml").exists()
+    assert (tmp_path / "data" / "ocr_routes_eval.yaml").exists()
+    assert "figure_vlm: null" in (tmp_path / "data" / "ocr_routes_eval.yaml").read_text(encoding="utf-8")

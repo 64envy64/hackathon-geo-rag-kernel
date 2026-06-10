@@ -23,6 +23,31 @@ def load_aliases(docs_yaml: str) -> dict:
     return data.get("documents", {})
 
 
+def load_search_dirs(docs_yaml: str, repo_root: Path) -> list[Path]:
+    """Corpus lookup dirs from eval_documents.yaml + sane defaults."""
+    import yaml
+    data = yaml.safe_load(Path(docs_yaml).read_text(encoding="utf-8")) or {}
+    seen: set[str] = set()
+    out: list[Path] = []
+
+    def add(path: Path) -> None:
+        resolved = path.resolve()
+        key = str(resolved)
+        if key not in seen:
+            seen.add(key)
+            out.append(resolved)
+
+    for raw in data.get("search_dirs", []):
+        p = Path(raw)
+        add(p if p.is_absolute() else (repo_root / raw))
+    for extra in ("data/corpus", "data/samples", ".", ".."):
+        add((repo_root / extra).resolve())
+    add(repo_root.parent)
+    add(Path(docs_yaml).parent)
+    add(Path.cwd())
+    return out
+
+
 def _locate(filename: str | None, search_dirs: list[Path]) -> Path | None:
     if not filename:
         return None
@@ -144,7 +169,7 @@ def main() -> None:
     from app.settings import REPO_ROOT, get_settings
 
     qpath, dpath = Path(questions), Path(docs)
-    search_dirs = [REPO_ROOT / "data" / "samples", REPO_ROOT, dpath.parent, qpath.parent, Path.cwd()]
+    search_dirs = load_search_dirs(str(dpath), REPO_ROOT)
 
     print("== ingesting eval corpus ==")
     aliases = load_aliases(str(dpath))

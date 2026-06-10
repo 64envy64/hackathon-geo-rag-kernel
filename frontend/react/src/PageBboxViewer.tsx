@@ -50,7 +50,7 @@ export function PageBboxViewer(props: {
         onError={() => setError(true)}
         style={{
           display: "block", maxWidth: "100%",
-          border: "1px solid rgba(255,255,255,0.08)", borderRadius: 10,
+          border: "1px solid var(--line)", borderRadius: 12, boxShadow: "var(--sh-1)",
         }}
       />
       {boxes.map((b, i) => {
@@ -68,9 +68,10 @@ export function PageBboxViewer(props: {
               top: b.y0 * sy,
               width: Math.max(2, (b.x1 - b.x0) * sx),
               height: Math.max(2, (b.y1 - b.y0) * sy),
-              border: `2px solid ${isPrimary ? "#d97842" : "rgba(255,255,255,0.45)"}`,
-              background: isPrimary ? "rgba(217,120,66,.26)" : "rgba(255,255,255,.10)",
-              borderRadius: 3,
+              border: `2px solid ${isPrimary ? "#3b5bdb" : "rgba(59,91,219,0.45)"}`,
+              background: isPrimary ? "rgba(59,91,219,0.16)" : "rgba(59,91,219,0.07)",
+              borderRadius: 4,
+              boxShadow: isPrimary ? "0 0 0 4px rgba(59,91,219,0.12)" : "none",
               pointerEvents: "none",
               transition: "all 200ms ease",
             }}

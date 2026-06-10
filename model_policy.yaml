@@ -56,6 +56,19 @@ endpoints:
     zdr: false
     egress: remote
     role: [answer]
+  # Figure captioning / OCR-correction VLM. INSTRUCT (non-reasoning) so it does not burn the
+  # token budget on <think> before emitting the caption — the right tool for the Vision module
+  # (TZ 6.2). `preferred: true` makes it win the caption/vlm/ocr_correct routes over the
+  # reasoning qwen3.6-27b below. Open-weight Qwen3-VL, served by DeepInfra.
+  - model_id: qwen/qwen3-vl-30b-a3b-instruct
+    provider: deepinfra
+    modalities: [text, image]
+    structured_outputs: true
+    context_length: 262144
+    zdr: true
+    egress: remote
+    role: [vlm, caption, ocr_correct]
+    preferred: true
   - model_id: qwen/qwen3.6-27b
     provider: deepinfra
     modalities: [text, image, video]

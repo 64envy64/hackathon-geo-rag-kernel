@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Protocol
 
 import httpx
@@ -17,6 +18,7 @@ from .policy import ChatRequest, EndpointCapability
 # output. They must be stripped both from user-visible text and before JSON parsing.
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", re.MULTILINE)
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 def strip_think(text: str) -> str:
@@ -53,6 +55,17 @@ def _outer_braces(text: str) -> str | None:
     return None
 
 
+def _retry_delay_s(resp: httpx.Response, attempt: int) -> float:
+    raw = resp.headers.get("Retry-After")
+    if raw:
+        try:
+            return max(0.0, min(float(raw), 120.0))
+        except ValueError:
+            pass
+    base = 20.0 if resp.status_code == 429 else 2.0
+    return min(base * (2 ** attempt), 120.0)
+
+
 class ChatResult:
     def __init__(self, text: str, obj: dict | None, in_tokens: int, out_tokens: int, quantization: str = "unknown"):
         self.text = text
@@ -80,7 +93,7 @@ class StubProvider:
                 "claims": [
                     {
                         "claim_text": "[STUB] Ответ-заглушка для каркаса.",
-                        "citation_ids": [],
+                        "citation_ids": [1],
                     }
                 ],
                 "answer": "[STUB] Каркас запущен без сети/ключей. Реальная модель не вызывалась.",
@@ -107,9 +120,21 @@ class _OpenAICompatProvider:
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         with httpx.Client(timeout=self.timeout) as client:
-            r = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
-            r.raise_for_status()
-            return r.json()
+            last: httpx.Response | None = None
+            for attempt in range(5):
+                r = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+                status_code = getattr(r, "status_code", 200)
+                if status_code not in _RETRY_STATUSES:
+                    if hasattr(r, "raise_for_status"):
+                        r.raise_for_status()
+                    return r.json()
+                last = r
+                if attempt == 4:
+                    break
+                time.sleep(_retry_delay_s(r, attempt))
+            assert last is not None
+            last.raise_for_status()
+            return last.json()
 
     def _base_payload(self, ep: EndpointCapability, req: ChatRequest) -> dict:
         return {

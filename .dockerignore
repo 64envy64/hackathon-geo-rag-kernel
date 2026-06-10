@@ -17,3 +17,10 @@ data/uploads/
 data/rendered/
 data/eval/ocr_pages_rendered/
 reports/
+# Corpus is sourced separately (README) and bind-mounted at runtime (compose `./data:/app/data`)
+# — never bake the textbooks/samples into the image (lean image, no redistribution).
+data/corpus/
+data/samples/*.pdf
+data/samples/*.djvu
+data/samples/*.docx
+data/_tmp/

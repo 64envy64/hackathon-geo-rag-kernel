@@ -182,6 +182,17 @@ def run_eval(questions: list[EvalQuestion], ladder: list | None = None,
     }
 
 
+def _delta_cell(base, full) -> str:
+    if base is None or full is None:
+        return "—"
+    try:
+        d = round(float(full) - float(base), 3)
+    except (TypeError, ValueError):
+        return "—"
+    sign = "+" if d > 0 else ""
+    return f"{sign}{d}"
+
+
 def render_md(report: dict) -> str:
     lines = ["# Eval — baseline ladder", "",
              f"_questions: {report['n_questions']} · gateway: `{report['gateway_model']}`_  ",
@@ -193,6 +204,20 @@ def render_md(report: dict) -> str:
                      f"{agg['abstention_correct']} | {agg['graph_routed']} | {agg['faithfulness_proxy']} | "
                      f"{agg['answer_relevance']} | {agg['entity_recall']} | {agg['latency_ms']} | "
                      f"{agg['answer_contains']} | {agg['numeric_correct']} |")
+
+    baselines = report.get("baselines", {})
+    if "bm25" in baselines and "full" in baselines:
+        b, f = baselines["bm25"], baselines["full"]
+        lines += ["", "## Прирост full vs bm25 (для презентации)", "",
+                  "| metric | bm25 | full | Δ |",
+                  "|---|---|---|---|"]
+        for key in ("retrieval_recall", "citation_accuracy", "abstention_correct", "graph_routed",
+                    "faithfulness_proxy", "answer_relevance", "entity_recall", "answer_contains",
+                    "numeric_correct"):
+            lines.append(f"| {key} | {b.get(key)} | {f.get(key)} | {_delta_cell(b.get(key), f.get(key))} |")
+        if b.get("latency_ms") is not None and f.get("latency_ms") is not None:
+            lines.append(f"| latency_ms | {b['latency_ms']} | {f['latency_ms']} | "
+                         f"{_delta_cell(b['latency_ms'], f['latency_ms'])} |")
     return "\n".join(lines)
 
 

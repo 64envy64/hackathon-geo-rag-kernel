@@ -67,7 +67,7 @@ def test_answerer_maps_real_llm_citation_ids(monkeypatch):
     ans = answer_question(QueryRequest(question="Какая пористость?"), _trace())
     assert ans.grounding_status.value != "insufficient_evidence"
     assert len(ans.claims) == 2
-    assert ans.claims[0].citation_ids == ["fct_1", "cit_1"]
+    assert ans.claims[0].citation_ids == ["fct_1"]
     assert ans.claims[1].citation_ids == ["cit_2"]   # 42 dropped, never invented
     # the cited ids actually exist among the answer's citations
     all_ids = {c.citation_id for c in ans.citations}

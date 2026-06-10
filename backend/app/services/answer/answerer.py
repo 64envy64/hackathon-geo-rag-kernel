@@ -13,7 +13,7 @@ from __future__ import annotations
 from app.schemas.answers import (INSUFFICIENT_EVIDENCE_RU, Answer, Citation, Claim)
 from app.schemas.common import GroundingStatus
 from app.schemas.query import QueryMode, QueryRequest, RetrievalTrace
-from app.services.answer.grounding import grounded_numbers, ungrounded_numbers
+from app.services.answer.grounding import grounded_numbers, numbers_in, ungrounded_numbers
 from app.services.gateway import ChatRequest, Modality, get_gateway
 from app.settings import get_settings
 from app.store import new_id
@@ -94,6 +94,45 @@ def _map_citation_ids(raw_ids, n_facts: int, n_chunks: int) -> list[str]:
     return out
 
 
+def _numeric_fact_citations(claim_text: str, facts: list) -> list[str]:
+    claim_nums = numbers_in(claim_text)
+    if not claim_nums:
+        return []
+    out: list[str] = []
+    for i, f in enumerate(facts, start=1):
+        fact_nums = numbers_in(f.value) | numbers_in(f.raw_value) | numbers_in(f.source_text)
+        if claim_nums & fact_nums:
+            out.append(f"fct_{i}")
+    return out
+
+
+def _numeric_chunk_citations(claim_text: str, chunks: list) -> list[str]:
+    claim_nums = numbers_in(claim_text)
+    if not claim_nums:
+        return []
+    out: list[str] = []
+    for i, c in enumerate(chunks, start=1):
+        chunk_nums = numbers_in(c.text or c.text_preview)
+        if claim_nums <= chunk_nums:
+            out.append(f"cit_{i}")
+    return out
+
+
+def _repair_claim_citations(claims: list[Claim], trace: RetrievalTrace) -> list[Claim]:
+    """Do not trust the model's citation ids for numeric claims."""
+    repaired: list[Claim] = []
+    for cl in claims:
+        claim_nums = numbers_in(cl.claim_text)
+        if claim_nums:
+            ids = _numeric_fact_citations(cl.claim_text, trace.facts)
+            if not ids:
+                ids = _numeric_chunk_citations(cl.claim_text, trace.candidates)
+        else:
+            ids = list(cl.citation_ids)
+        repaired.append(cl.model_copy(update={"citation_ids": ids, "supported": bool(ids)}))
+    return repaired
+
+
 def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
     s = get_settings()
 
@@ -142,6 +181,8 @@ def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
     # The model itself judged the evidence insufficient -> honor the exact abstention copy.
     if not answer_text or answer_text == INSUFFICIENT_EVIDENCE_RU:
         return _abstain(req, trace, s, confident=False)
+    if not claims:
+        claims = [Claim(claim_text=answer_text, citation_ids=[])]
 
     # ── NUMERIC GATE (post-generation) ──
     # figure_caption text is a VLM DESCRIPTION of an image, not page text — a number hallucinated
@@ -160,14 +201,20 @@ def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
     else:
         status, score = GroundingStatus.partially_grounded, 0.6
 
+    claims = _repair_claim_citations(claims, trace)
+    if not any(cl.citation_ids for cl in claims):
+        return _abstain(req, trace, s)
+
     # ── citations: chunk regions + fact regions (all LOCAL page+bbox) ──
-    citations = [Citation(citation_id=f"cit_{i+1}", doc_id=c.doc_id, page_number=c.page_number,
-                          chunk_id=c.chunk_id, quote=c.text_preview, bbox=c.bbox, bboxes=c.bboxes,
-                          chunk_type=c.chunk_type)
-                 for i, c in enumerate(trace.candidates)]
-    citations += [Citation(citation_id=f"fct_{i+1}", doc_id=f.doc_id, page_number=f.page_number,
-                           quote=f.source_text, bbox=f.bbox, bboxes=[f.bbox] if f.bbox else [])
-                  for i, f in enumerate(trace.facts)]
+    all_citations = [Citation(citation_id=f"cit_{i+1}", doc_id=c.doc_id, page_number=c.page_number,
+                              chunk_id=c.chunk_id, quote=c.text_preview, bbox=c.bbox,
+                              bboxes=c.bboxes, chunk_type=c.chunk_type)
+                     for i, c in enumerate(trace.candidates)]
+    all_citations += [Citation(citation_id=f"fct_{i+1}", doc_id=f.doc_id, page_number=f.page_number,
+                               quote=f.source_text, bbox=f.bbox, bboxes=[f.bbox] if f.bbox else [])
+                      for i, f in enumerate(trace.facts)]
+    used_citation_ids = {cid for cl in claims for cid in cl.citation_ids}
+    citations = [c for c in all_citations if c.citation_id in used_citation_ids]
 
     return Answer(
         answer_id=new_id("ans"), question=req.question, answer=answer_text, claims=claims,

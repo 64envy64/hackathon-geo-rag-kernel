@@ -84,5 +84,13 @@ if _FRONTEND.exists():
     app.mount("/ui", StaticFiles(directory=str(_FRONTEND)), name="ui")
 # built React app (npm run build in frontend/react) — served if present
 _REACT_DIST = _FRONTEND / "react" / "dist"
+@app.get("/app", include_in_schema=False)
+def react_app_index():
+    f = _REACT_DIST / "index.html"
+    if not f.exists():
+        raise HTTPException(status_code=404, detail="React app is not built")
+    return FileResponse(str(f), media_type="text/html")
+
+
 if _REACT_DIST.exists():
     app.mount("/app", StaticFiles(directory=str(_REACT_DIST), html=True), name="app")

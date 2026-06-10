@@ -59,3 +59,12 @@ def test_viewer_html_and_assets_served():
     js = client.get("/ui/viewer.js")
     assert js.status_code == 200
     assert "openCitation" in js.text   # the click-to-highlight handler is shipped
+
+
+def test_react_app_exact_path_served_when_built():
+    r = client.get("/app")
+    if r.status_code == 404:
+        assert r.json()["detail"] == "React app is not built"
+    else:
+        assert r.status_code == 200
+        assert "text/html" in r.headers["content-type"]

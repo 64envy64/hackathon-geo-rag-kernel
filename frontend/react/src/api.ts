@@ -38,6 +38,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 export interface Citation {
   citation_id: string; doc_id: string; filename?: string; page_number: number;
   chunk_id?: string | null; quote?: string; bbox?: BBox | null; bboxes?: BBox[];
+  chunk_type?: string;  // text | table | figure_caption | formula | mixed (UI labels figures)
 }
 
 export interface Claim {

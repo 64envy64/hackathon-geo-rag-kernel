@@ -1,5 +1,6 @@
 // Unobtrusive RU toasts — bottom-right stack, auto-dismiss.
 import { useCallback, useRef, useState } from "react";
+import { IconCheckCircle, IconClose, IconInfo } from "./icons";
 
 export type ToastKind = "ok" | "error" | "info";
 export type ToastFn = (message: string, kind?: ToastKind) => void;
@@ -28,8 +29,8 @@ export function ToastStack({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id:
     <div className="toasts">
       {toasts.map((t) => (
         <div key={t.id} className={`toast ${t.kind}`} onClick={() => dismiss(t.id)} role="status">
-          <span style={{ flex: "none" }}>
-            {t.kind === "ok" ? "✓" : t.kind === "error" ? "✕" : "·"}
+          <span className="t-ic">
+            {t.kind === "ok" ? <IconCheckCircle size={16} /> : t.kind === "error" ? <IconClose size={16} /> : <IconInfo size={16} />}
           </span>
           {t.message}
         </div>

@@ -19,7 +19,7 @@ PDF_NAME = "geokniga-geologiya-i-geohimiya-nefti-i-gaza.img.pdf"
 
 
 def _find_pdf() -> Path | None:
-    for d in (REPO_ROOT / "..", REPO_ROOT / "data" / "samples"):
+    for d in (REPO_ROOT / "data" / "corpus", REPO_ROOT / "..", REPO_ROOT / "data" / "samples"):
         p = (d / PDF_NAME).resolve()
         if p.exists():
             return p

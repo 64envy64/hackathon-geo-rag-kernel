@@ -9,8 +9,8 @@ with `tesseract-rus`.
 from __future__ import annotations
 
 import re
-import shutil
 
+from ..tesseract_util import ensure_tesseract_configured, tesseract_unavailable_reason
 from .base import BaseEngine, EngineResult
 
 _NUMERIC = re.compile(r"\d")
@@ -20,14 +20,12 @@ class TesseractTableEngine(BaseEngine):
     name = "tesseract-table"
 
     def availability(self) -> tuple[bool, str]:
-        if shutil.which("tesseract") is None:
-            return False, "tesseract binary not on PATH"
+        if not ensure_tesseract_configured():
+            return False, tesseract_unavailable_reason()
         try:
             import pytesseract  # type: ignore
             if "rus" not in set(pytesseract.get_languages(config="")):
                 return False, "rus traineddata missing"
-        except ImportError:
-            return False, "pytesseract not installed"
         except Exception as exc:  # noqa: BLE001
             return False, f"tesseract unavailable: {exc}"
         return True, ""
@@ -40,6 +38,7 @@ class TesseractTableEngine(BaseEngine):
             return "tesseract-table unknown"
 
     def _run_impl(self, image_path: str) -> EngineResult:
+        ensure_tesseract_configured()
         import pytesseract  # type: ignore
         from PIL import Image  # type: ignore
 

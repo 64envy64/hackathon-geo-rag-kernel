@@ -33,6 +33,8 @@ data/eval/ocr_pages_rendered/
 
 # Uploaded / sample documents (corpus is sourced separately, see README)
 data/uploads/
+data/corpus/
+data/_tmp/
 data/samples/*.pdf
 data/samples/*.djvu
 data/samples/*.docx
@@ -70,3 +72,17 @@ frontend/react/node_modules/
 
 # Generated reports (OCR bake-off + eval ladder; timestamped artifacts)
 reports/
+
+# Scratch / debug artifacts (manual testing — never part of the solution)
+*.pid
+*.log
+backend_*.log
+answers_review.txt
+vlm_table.txt
+crop_*.png
+p273.png
+q[0-9]*.json
+s[0-9]*.json
+s3_diag.txt
+s3_trace.txt
+frontend/react/tsconfig.tsbuildinfo

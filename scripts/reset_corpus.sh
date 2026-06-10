@@ -4,7 +4,10 @@
 # Rendered PNGs and uploaded blobs on disk are left alone. Run a fresh ingest afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/.local/bin:$PATH"
+# shellcheck source=scripts/_env.sh
+source "$(dirname "$0")/_env.sh"
+# shellcheck source=scripts/_py.sh
+source "$(dirname "$0")/_py.sh"
 
 if [[ "${1:-}" != "--yes" ]]; then
   echo "This ERASES all ingested documents/facts/chunks/graph from Postgres, Qdrant, and Neo4j."
@@ -12,7 +15,7 @@ if [[ "${1:-}" != "--yes" ]]; then
   exit 1
 fi
 
-uv run --extra ingest --extra stores python - <<'PY'
+kernel_py - <<'PY'
 from app.settings import get_settings
 s = get_settings()
 from app.services.graph.store import get_graph_store

@@ -2,8 +2,7 @@
 tesseract + the rus traineddata are installed. Provides block-level bboxes (no tables)."""
 from __future__ import annotations
 
-import shutil
-
+from ..tesseract_util import ensure_tesseract_configured, tesseract_unavailable_reason
 from .base import BaseEngine, EngineResult
 
 
@@ -18,14 +17,10 @@ class TesseractEngine(BaseEngine):
             return False
 
     def availability(self) -> tuple[bool, str]:
-        if shutil.which("tesseract") is None:
-            return False, "tesseract binary not on PATH (brew install tesseract)"
-        try:
-            import pytesseract  # noqa: F401
-        except ImportError:
-            return False, "pytesseract not installed (pip install pytesseract)"
+        if not ensure_tesseract_configured():
+            return False, tesseract_unavailable_reason()
         if not self._has_lang():
-            return False, "rus traineddata missing (brew install tesseract-lang)"
+            return False, "rus traineddata missing (install tesseract language pack / rus.traineddata)"
         return True, ""
 
     def model_revision(self) -> str:
@@ -36,6 +31,7 @@ class TesseractEngine(BaseEngine):
             return "tesseract unknown"
 
     def _run_impl(self, image_path: str) -> EngineResult:
+        ensure_tesseract_configured()
         import pytesseract  # type: ignore
         from PIL import Image  # type: ignore
 

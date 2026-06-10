@@ -78,6 +78,80 @@ class PdfSource:
     def render_pages(self, path: str, out_dir: str, pages: list[int] | None = None) -> list[str]:
         return render.render_pages(path, out_dir, pages)
 
+    def parse_text_layer(self, path: str, doc_id: str,
+                         pages: list[int] | None = None):
+        """Born-digital PDF fallback: use the embedded text layer with block bboxes.
+
+        PyMuPDF reports block coordinates in PDF points (72 dpi); the viewer serves rendered
+        PNGs at RENDER_DPI, so bbox coordinates are scaled into rendered-image pixels.
+        """
+        try:
+            import fitz  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError("PyMuPDF is required for PDF text-layer extraction") from exc
+
+        from app.schemas.common import BBox
+        from app.schemas.parsed import Block, BlockType, ParsedPage
+        from app.services.parsing.parsed_adapter import build_parsed_document
+
+        zoom = render.RENDER_DPI / 72.0
+        parsed_pages = []
+        with fitz.open(path) as doc:
+            idxs = pages if pages is not None else list(range(doc.page_count))
+            for i in idxs:
+                if i < 0 or i >= doc.page_count:
+                    continue
+                page = doc[i]
+                blocks = []
+                for order, raw in enumerate(page.get_text("blocks")):
+                    x0, y0, x1, y1, text, *_rest = raw
+                    text = (text or "").strip()
+                    if not text:
+                        continue
+                    blocks.append(Block(
+                        type=BlockType.paragraph,
+                        text=text,
+                        markdown=text,
+                        bbox=BBox(
+                            x0=float(x0) * zoom,
+                            y0=float(y0) * zoom,
+                            x1=float(x1) * zoom,
+                            y1=float(y1) * zoom,
+                            granularity="block",
+                            render_dpi=render.RENDER_DPI,
+                        ),
+                        reading_order=order,
+                        confidence=1.0,
+                        source_engine="pymupdf-text",
+                        source_engines=["pymupdf-text"],
+                    ))
+                page_no = i + 1
+                page_id = f"page_{doc_id}_{page_no:04d}"
+                blocks = [b.model_copy(update={
+                    "block_id": f"blk_{doc_id}_{page_no:04d}_{j:03d}",
+                    "page_id": page_id,
+                    "page_number": page_no,
+                    "reading_order": j,
+                }) for j, b in enumerate(blocks)]
+                parsed_pages.append(ParsedPage(
+                    page_id=page_id,
+                    doc_id=doc_id,
+                    page_number=page_no,
+                    width=int(page.rect.width * zoom),
+                    height=int(page.rect.height * zoom),
+                    render_dpi=render.RENDER_DPI,
+                    blocks=blocks,
+                    ocr_confidence=1.0 if blocks else 0.0,
+                    route_map={"text_layer": "pymupdf-text"},
+                ))
+
+        return build_parsed_document(
+            doc_id,
+            parsed_pages,
+            parser_version="pymupdf-text-v1",
+            route_map={"text_layer": "pymupdf-text"},
+        )
+
 
 class ImageSource:
     """A single image = a 1-page document. Normalized to PNG page_0001.png so the page-image
@@ -132,6 +206,10 @@ class DjvuSource:
 
     def render_pages(self, path: str, out_dir: str, pages: list[int] | None = None) -> list[str]:
         return render.render_pages(self.ensure_pdf(path), out_dir, pages)
+
+    def parse_text_layer(self, path: str, doc_id: str,
+                         pages: list[int] | None = None):
+        return PdfSource().parse_text_layer(self.ensure_pdf(path), doc_id, pages)
 
 
 class DocxSource:

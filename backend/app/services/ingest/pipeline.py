@@ -117,8 +117,15 @@ def run_ingestion(payload: dict) -> None:
 
             routes = _resolve_routes()
             if not routes or not saved:
-                job.warnings.append("no OCR engine available — downstream (OCR/chunk/index) skipped")
-                _stub_stages(job, store)
+                if routes:
+                    job.warnings.append("render produced no pages — downstream skipped")
+                    _stub_stages(job, store)
+                else:
+                    job.warnings.append(
+                        "no OCR route operational (run bash scripts/bakeoff.sh or bakeoff_docker.sh; "
+                        "check TESSERACT_CMD on Windows) — trying embedded PDF text layer fallback")
+                    indexed_units = _text_layer_parse_index(
+                        job, store, source, payload["doc_id"], src_path, page_idxs)
             else:
                 indexed_units = _ocr_chunk_index(job, store, routes, payload["doc_id"], saved)
 
@@ -201,6 +208,45 @@ def _ocr_chunk_index(job, store, routes: dict, doc_id: str, saved: list[str]) ->
     job.events.append(JobEvent(stage=JobStage.embed, progress=0.95,
                                message=f"проиндексировано child-чанков: {n_chunks}"))
     log.info("ingest_indexed", job_id=job.job_id, doc_id=doc_id, chunks=n_chunks, routes=label)
+    store.save_job(job)
+    return n_chunks
+
+
+def _text_layer_parse_index(job, store, source, doc_id: str, src_path: str,
+                            page_idxs: list[int]) -> int:
+    """Fallback for born-digital PDFs when OCR engines are unavailable.
+
+    This keeps text-PDF extraction separate from the scanned-document OCR path. If the text
+    layer is empty, the existing "nothing indexed" failure remains honest.
+    """
+    parse = getattr(source, "parse_text_layer", None)
+    if parse is None:
+        job.warnings.append("no OCR engine and this format has no text-layer fallback")
+        _stub_stages(job, store)
+        return 0
+
+    job.stage = JobStage.layout
+    job.events.append(JobEvent(stage=JobStage.layout, progress=0.35,
+                               message="PDF text layer fallback: PyMuPDF blocks"))
+    store.save_job(job)
+
+    parsed = parse(src_path, doc_id, page_idxs)
+    text_blocks = sum(1 for p in parsed.pages for b in p.blocks if (b.text or "").strip())
+    if text_blocks == 0:
+        job.warnings.append("embedded text layer is empty — OCR is required for this document")
+        _stub_stages(job, store)
+        return 0
+
+    job.stage = JobStage.chunk
+    job.events.append(JobEvent(stage=JobStage.chunk, progress=0.7, message="chunking"))
+    store.save_job(job)
+
+    job.stage = JobStage.embed
+    n_chunks = index_parsed_document(parsed, tenant_id="default")
+    job.events.append(JobEvent(stage=JobStage.embed, progress=0.95,
+                               message=f"indexed child chunks from text layer: {n_chunks}"))
+    log.info("ingest_indexed_text_layer", job_id=job.job_id, doc_id=doc_id, chunks=n_chunks,
+             text_blocks=text_blocks)
     store.save_job(job)
     return n_chunks
 

@@ -1,5 +1,6 @@
-// Shared UI atoms: RU labels, status chips, grounding badges, formatters.
+// Shared UI atoms: RU labels, status chips, grounding badges, formatters. No emoji — SVG glyphs.
 import type { DocStatus, GroundingStatus, JobStage } from "./api";
+import { IconAlert, IconCheckCircle, IconInfo } from "./icons";
 
 /* ── RU dictionaries ───────────────────────────────────── */
 
@@ -16,17 +17,17 @@ export const STAGE_RU: Record<JobStage, string> = {
   failed: "Ошибка",
 };
 
-export const DOC_STATUS_RU: Record<DocStatus, { label: string; cls: string }> = {
-  uploaded: { label: "Загружен", cls: "neutral" },
-  processing: { label: "Обработка…", cls: "warn" },
-  indexed: { label: "Проиндексирован", cls: "ok" },
-  failed: { label: "Ошибка", cls: "bad" },
+export const DOC_STATUS_RU: Record<DocStatus, { label: string; cls: string; hint: string }> = {
+  uploaded: { label: "Загружен", cls: "", hint: "Файл получен, обработка ещё не началась" },
+  processing: { label: "Обработка", cls: "warn", hint: "Идёт распознавание, разбор и индексация" },
+  indexed: { label: "Готов к поиску", cls: "ok", hint: "Проиндексирован: доступен для поиска, ответов и цитирования" },
+  failed: { label: "Ошибка", cls: "bad", hint: "Не удалось обработать — можно загрузить заново" },
 };
 
-export const GROUNDING_RU: Record<GroundingStatus, { label: string; cls: string; icon: string }> = {
-  grounded: { label: "Подтверждено источниками", cls: "ok", icon: "🟢" },
-  partially_grounded: { label: "Частично подтверждено", cls: "warn", icon: "🟡" },
-  insufficient_evidence: { label: "Недостаточно данных", cls: "bad", icon: "🔴" },
+export const GROUNDING_RU: Record<GroundingStatus, { label: string; cls: string }> = {
+  grounded: { label: "Подтверждено источниками", cls: "ok" },
+  partially_grounded: { label: "Частично подтверждено", cls: "warn" },
+  insufficient_evidence: { label: "Недостаточно данных", cls: "bad" },
 };
 
 export const ENTITY_TYPE_RU: Record<string, string> = {
@@ -42,23 +43,26 @@ export const ENTITY_TYPE_RU: Record<string, string> = {
   location: "регион",
   organization: "организация",
   concept: "термин",
+  date: "дата",
   unknown: "прочее",
 };
 
+// tuned for a light surface (slightly deeper / more saturated than on dark)
 export const ENTITY_COLORS: Record<string, string> = {
-  field: "#d97842",
-  well: "#7c9cff",
-  formation: "#5fbf8f",
-  suite: "#b58ae6",
-  horizon: "#5fb8c9",
-  reservoir: "#d9a441",
-  lithology: "#a3a36b",
-  parameter: "#c97ca8",
-  method: "#8fa8bf",
-  location: "#6faf9f",
-  organization: "#bf8f6f",
-  concept: "#9a9aa8",
-  unknown: "#6f6f78",
+  field: "#e07b34",
+  well: "#3b6ef0",
+  formation: "#159268",
+  suite: "#8b5cf6",
+  horizon: "#0d9aac",
+  reservoir: "#c98a1e",
+  lithology: "#977a3f",
+  parameter: "#d24b96",
+  method: "#5478a8",
+  location: "#0f9d80",
+  organization: "#b06a3f",
+  concept: "#737a86",
+  date: "#7a6cd0",
+  unknown: "#737a86",
 };
 
 export const PREDICATE_RU: Record<string, string> = {
@@ -67,8 +71,9 @@ export const PREDICATE_RU: Record<string, string> = {
   FORMATION_PART_OF_SUITE: "входит в свиту",
   HAS_PARAMETER: "имеет параметр",
   LOCATED_IN: "расположен в",
+  CORE_STUDY_PERFORMED: "исследование керна",
   STUDIED_BY: "изучен методом",
-  MENTIONS: "упоминает",
+  MENTIONS: "упоминается с",
 };
 
 export const entityColor = (t: string) => ENTITY_COLORS[t] ?? ENTITY_COLORS.unknown;
@@ -91,10 +96,12 @@ export function errMsg(e: unknown): string {
 /* ── atoms ─────────────────────────────────────────────── */
 
 export function StatusChip({ status }: { status: DocStatus }) {
-  const s = DOC_STATUS_RU[status] ?? { label: status, cls: "neutral" };
+  const s = DOC_STATUS_RU[status] ?? { label: status, cls: "", hint: "" };
   return (
-    <span className={`chip ${s.cls}`}>
-      {status === "processing" && <span className="spinner" style={{ width: 9, height: 9, borderWidth: 1.5 }} />}
+    <span className={`chip ${s.cls}`} title={s.hint}>
+      {status === "processing" && <span className="spinner" style={{ width: 10, height: 10, borderWidth: 1.5 }} />}
+      {status === "indexed" && <IconCheckCircle size={13} />}
+      {status === "failed" && <IconAlert size={13} />}
       {s.label}
     </span>
   );
@@ -102,10 +109,11 @@ export function StatusChip({ status }: { status: DocStatus }) {
 
 export function GroundingBadge({ status, score }: { status: GroundingStatus; score?: number }) {
   const g = GROUNDING_RU[status] ?? GROUNDING_RU.partially_grounded;
+  const Ic = status === "grounded" ? IconCheckCircle : status === "insufficient_evidence" ? IconInfo : IconAlert;
   return (
-    <span className={`chip ${g.cls}`} title={score != null ? `grounding score: ${score.toFixed(2)}` : undefined}>
-      {g.icon} {g.label}
-      {score != null && <span style={{ opacity: 0.65 }}>· {score.toFixed(2)}</span>}
+    <span className={`ground ${g.cls}`} title={score != null ? `grounding score: ${score.toFixed(2)}` : undefined}>
+      <Ic size={14} />
+      {g.label}
     </span>
   );
 }

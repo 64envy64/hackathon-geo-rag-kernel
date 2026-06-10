@@ -61,6 +61,36 @@ def test_render_produces_real_pngs(tmp_path):
     assert list(Path(out).glob("page_*.png")), "render stage must produce real PNG artifacts"
 
 
+def test_pdf_text_layer_indexes_when_ocr_engine_is_missing(tmp_path, monkeypatch):
+    fitz = pytest.importorskip("fitz")
+    pdf = tmp_path / "text-layer.pdf"
+    d = fitz.open()
+    page = d.new_page()
+    page.insert_text((72, 72), "Пальяновская площадь баженовская свита скважина 601")
+    d.save(str(pdf))
+    d.close()
+
+    from app.services.ingest import pipeline
+
+    monkeypatch.setattr(pipeline, "_resolve_routes", lambda: {})
+
+    store = get_store()
+    doc = Document(doc_id=new_id("doc"), filename="text-layer.pdf", storage_uri=f"file://{pdf}",
+                   mime_type="application/pdf", sha256="textlayer", status=DocStatus.processing)
+    store.save_document(doc)
+    job = Job(job_id=new_id("job"), doc_id=doc.doc_id)
+    store.save_job(job)
+
+    out = tmp_path / "rendered"
+    run_ingestion({"job_id": job.job_id, "doc_id": doc.doc_id, "pdf_path": str(pdf),
+                   "out_dir": str(out), "fast": False})
+
+    j = store.get_job(job.job_id)
+    assert j.stage == JobStage.done, j.error
+    assert store.get_document(doc.doc_id).status == DocStatus.indexed
+    assert any("text layer fallback" in e.message for e in j.events)
+
+
 def test_figure_vlm_gate_uses_text_route_hints():
     from app.schemas.parsed import Block
     from app.services.ingest.pipeline import _should_run_figure_vlm

@@ -17,7 +17,29 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     profiles: *infra-profiles
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment: &runtime-env
+      INFERENCE_MODE: ${INFERENCE_MODE:-remote}
+      NO_NETWORK: ${NO_NETWORK:-true}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
+      OPENROUTER_TIMEOUT_S: ${OPENROUTER_TIMEOUT_S:-300}
+      # DB endpoints are HARDCODED to compose service names (NOT ${VAR}) so a host-profile
+      # .env with localhost DSNs (the dev/eval path) can never leak into the containers.
+      # `environment` wins over the env_file, so .env stays host-friendly while containers
+      # always reach postgres/redis/qdrant/neo4j by service name.
+      POSTGRES_DSN: postgresql+psycopg://kernel:kernel@postgres:5432/kernel
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/kernelpass}
+      INDEX_BACKEND: ${INDEX_BACKEND:-qdrant}
+      GRAPH_BACKEND: ${GRAPH_BACKEND:-neo4j}
+      EMBEDDER_MODE: ${EMBEDDER_MODE:-bge-m3}
+      RERANKER_MODE: ${RERANKER_MODE:-auto}
+      OCR_ROUTES_PATH: ${OCR_ROUTES_PATH:-data/ocr_routes_eval.yaml}
     ports: ["8000:8000"]
     depends_on: [postgres, redis, qdrant, neo4j]
     volumes:
@@ -29,7 +51,10 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     profiles: *infra-profiles
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
+    environment: *runtime-env
     depends_on: [postgres, redis, qdrant, neo4j]
     volumes:
       - ./data:/app/data

@@ -7,7 +7,7 @@
 #   MUST be transcribed by a human (no LLM-generated gold) — see ocr_gold/README.md.
 
 corpus:
-  search_dirs: ["..", "data/samples"]   # where to find the PDFs (parent dir, then bundled)
+  search_dirs: ["data/corpus", "data/samples", ".."]   # fetch_corpus.sh → data/corpus/
   docs:
     A:
       filename: "geokniga-geologiya-i-geohimiya-nefti-i-gaza.img.pdf"

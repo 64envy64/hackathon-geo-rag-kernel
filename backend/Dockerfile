@@ -22,7 +22,8 @@ COPY frontend/viewer.html frontend/viewer.js /app/frontend/
 # Real ingest + stores deps (fitz, pytesseract, qdrant-client, neo4j, dramatiq, ...).
 # (PaddleOCR-VL / MinerU / DeepSeek-OCR are GPU images, not pip deps — Tesseract is the
 #  in-container baseline; point ocr_routes.yaml at a vLLM-served engine for GPU.)
-RUN uv pip install --system --no-cache ".[ingest,stores]"
+# embed: BGE-M3 indexing inside container (jury ingest+eval must share the same vectors)
+RUN uv pip install --system --no-cache ".[ingest,stores,embed]"
 
 ENV PYTHONPATH=/app/backend
 EXPOSE 8000

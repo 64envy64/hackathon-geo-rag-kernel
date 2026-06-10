@@ -13,6 +13,7 @@ from app.services.ocr_bakeoff.engines import (
     ALL_ENGINES,
     DoclingEngine,
     OllamaVLMEngine,
+    OpenRouterVLMEngine,
     get_engine_by_name,
 )
 
@@ -20,11 +21,13 @@ from app.services.ocr_bakeoff.engines import (
 def test_registry_order_keeps_role_specific_engines_separate():
     names = [E().name for E in ALL_ENGINES]
     assert names == ["tesseract-rus", "tesseract-table", "docling", "paddleocr-vl",
-                     "mineru2.5", "deepseek-ocr-2", "gemma3-vlm"]
-    assert names[-1] == "gemma3-vlm"
+                     "mineru2.5", "deepseek-ocr-2", "openrouter-vlm", "gemma3-vlm"]
+    # the two VLM (figure-description) engines stay LAST — never a text-OCR default
+    assert names[-2:] == ["openrouter-vlm", "gemma3-vlm"]
     assert get_engine_by_name("tesseract-table") is not None
     assert get_engine_by_name("docling") is not None
     assert get_engine_by_name("gemma3-vlm") is not None
+    assert get_engine_by_name("openrouter-vlm") is not None
 
 
 def test_ollama_vlm_unavailable_offline():
@@ -32,6 +35,17 @@ def test_ollama_vlm_unavailable_offline():
     ok, reason = OllamaVLMEngine().availability()
     assert ok is False
     assert "NO_NETWORK" in reason
+
+
+def test_openrouter_vlm_unavailable_offline():
+    # conftest pins NO_NETWORK=true -> the remote VLM route must fail closed (no egress),
+    # network-free (pure settings/policy check), and never crash on run().
+    ok, reason = OpenRouterVLMEngine().availability()
+    assert ok is False
+    assert "NO_NETWORK" in reason or "remote" in reason
+    res = OpenRouterVLMEngine().run("/nonexistent/page.png")
+    assert res.available is False
+    assert res.unavailable_reason
 
 
 def test_ollama_vlm_run_reports_unavailable_not_crash():

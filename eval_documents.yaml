@@ -1,0 +1,49 @@
+# Маппинг алиасов eval-набора на реальные doc_id (НЕ хардкодить A/B/REPORT в retriever).
+# eval-раннер резолвит expected_doc по этому файлу. doc_id заполняются после первого ingest.
+#
+# PDF layout (run `bash scripts/fetch_corpus.sh` from kernel/):
+#   A, B  -> kernel/data/corpus/<filename>  (copied from hackathon/ parent if present)
+#   REPORT -> kernel/data/samples/ngtp_36_2015_palyanovskoye_bazhenov.pdf (fetch_samples.sh)
+
+search_dirs:
+  - data/corpus
+  - data/samples
+  - .
+  - ..
+#
+# ВАЖНО: page numbering.
+#   expected_pages в eval_questions.jsonl = НОМЕРА СТРАНИЦ PDF (1-indexed), т.к. именно их
+#   рендерит/подсвечивает система (bbox в координатах отрендеренного изображения).
+#   В этих сканах ПЕЧАТНЫЙ номер на странице ≠ номер страницы PDF: offset +1
+#   (PDF page 273 -> печатная "272"; PDF 113 -> печатная "112").
+#   В UI можно показывать оба: cite_pdf_page (для bbox) + printed_page (для человека).
+
+documents:
+  A:
+    title: "Галкин В.И., Кочнева О.Е. — Геология и геохимия нефти и газа"
+    publisher: "ПНИПУ, Пермь, 2012"
+    filename: "geokniga-geologiya-i-geohimiya-nefti-i-gaza.img.pdf"
+    pages: 173
+    page_offset_pdf_minus_printed: 1   # ориентир, уточнить после ingest
+    doc_id: null   # заполнить после ingest
+
+  B:
+    title: "Геология и геохимия нефти и газа (классический учебник, зелёная обложка)"
+    filename: "geokniga-geologiya-i-geohimiya-nefti-i-gaza_6.img.pdf"
+    pages: 288
+    page_offset_pdf_minus_printed: 1   # verified: PDF 273 -> printed 272; PDF 113 -> printed 112
+    doc_id: null
+
+  REPORT:
+    # FALLBACK с ЯВНЫМ открытым доступом. geokniga 20934 (Балушкина&Калмыков 2017, монография) —
+    # copyright «для ознакомления» (мутно для демо). Взят open-access ARTICLE того же домена
+    # (баженовская свита, нефтенасыщенность, Пальяновское месторождение) из журнала НГТП — DOAJ
+    # open access, ISSN 2070-5379, born-digital (text layer = ground truth для проверки OCR).
+    title: "Особенности строения и интенсификации притоков нефти в коллекторах баженовской свиты Пальяновского месторождения"
+    publisher: "Нефтегазовая геология. Теория и практика, 2015, Т.10 №3 (НГТП, open access)"
+    source_url: "https://www.ngtp.ru/rub/11/36_2015.pdf"
+    access_note: "open access (DOAJ, ISSN 2070-5379); свободно распространяется журналом НГТП"
+    filename: "ngtp_36_2015_palyanovskoye_bazhenov.pdf"   # in kernel/data/samples/
+    pages: 20
+    doc_id: null
+    required_for: ["q13", "q14"]   # сценарии 1-2 ТЗ (field/well/formation/value)
