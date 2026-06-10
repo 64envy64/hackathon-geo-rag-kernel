@@ -17,7 +17,7 @@ from app.schemas.relations import Predicate, Relation
 from app.services.facts.extract import _CLAUSE_SPLIT, _FORMATION, _WELL, _sentences, extract_facts
 from app.settings import get_settings
 
-from .normalize import canonicalize
+from .normalize import canonicalize, is_noise_entity
 
 _FIELD = re.compile(r"месторождени\w*\s+([А-ЯЁ][А-Яа-яёЁ-]+)|([А-ЯЁ][А-Яа-яёЁ-]+ское)\s+месторождени", re.IGNORECASE)
 # capture "<adjective> свита" as ONE match (not adjective + bare "свита" separately)
@@ -234,7 +234,7 @@ def extract_graph(parsed: ParsedDocument, generation_id: str, tenant_id: str = "
 
     # ── HAS_PARAMETER from FACTS (already grounded with bbox) ──
     for f in extract_facts(parsed, generation_id=generation_id, tenant_id=tenant_id):
-        if not f.entity:
+        if not f.entity or is_noise_entity(f.entity):
             continue
         sref = SourceRef(doc_id=f.doc_id, page_number=f.page_number, bbox=f.bbox, quote=f.source_text)
         subj = ent(f.entity, _etype_of(f.entity), sref)
@@ -257,8 +257,10 @@ def extract_graph(parsed: ParsedDocument, generation_id: str, tenant_id: str = "
                     wells = [m.group(0) for m in _WELL.finditer(clause)]
                     forms = [m.group(0) for m in _FORMATION.finditer(clause)]
                     suites = [m.group(0) for m in _SUITE.finditer(clause)]
-                    fields = [g for m in _FIELD.finditer(clause) for g in m.groups() if g]
-                    locs = [m.group(1) for m in _LOCATION.finditer(clause)]
+                    fields = [g for m in _FIELD.finditer(clause) for g in m.groups()
+                              if g and not is_noise_entity(g)]
+                    locs = [m.group(1) for m in _LOCATION.finditer(clause)
+                            if not is_noise_entity(m.group(1))]
 
                     w_ents = [ent(w, EntityType.well, sref) for w in wells]
                     f_ents = [ent(f, EntityType.formation, sref) for f in forms]
@@ -339,7 +341,7 @@ def extract_graph(parsed: ParsedDocument, generation_id: str, tenant_id: str = "
                     if not isinstance(raw, dict):
                         continue
                     name = str(raw.get("name") or "").strip()
-                    if not name or name.lower() not in b.text.lower():
+                    if not name or name.lower() not in b.text.lower() or is_noise_entity(name):
                         continue
                     sref = SourceRef(doc_id=parsed.doc_id, page_number=b.page_number,
                                      chunk_id=b.block_id or None, bbox=b.bbox, quote=name)

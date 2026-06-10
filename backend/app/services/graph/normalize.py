@@ -59,3 +59,27 @@ def canonicalize(text: str, entity_type: str) -> str:
         return normalize_formation(text)
     # parameters / locations / concepts: collapse whitespace + lowercase
     return re.sub(r"\s+", " ", (text or "").strip()).lower()
+
+
+# Russian function words / fragments the greedy field/location regexes pick up as false
+# entities (e.g. `re.IGNORECASE` lets "месторождение на ..." capture "на"). A graph that shows
+# "на · месторождение" reads as broken NER — drop these for the named types (field/location/
+# concept). Wells/formations/suites are regex-constrained and never filtered here.
+_GRAPH_STOPWORDS = frozenset((
+    "на по в во с со из от до за под над при об о у к ко для про без между через о об"
+    " и а но или либо да же бы ли не ни то так как что чем это эта эти этот тот та те"
+    " был была было были есть нет вот уже ещё еще тоже также затем потом том нём нем"
+    " почти очень более менее весьма здесь там тогда теперь сейчас лишь только даже"
+    " восточной западной северной южной центральной верхней нижней главной части"
+).split())
+
+
+def is_noise_entity(name: str) -> bool:
+    """True when `name` is a stopword/fragment, not a real geological entity. Used to keep the
+    knowledge graph clean (skip at extraction AND purge legacy noise nodes)."""
+    n = (name or "").strip().lower().strip(".,;:()[]«»\"'· ")
+    if len(n) <= 2 or n.endswith("-"):
+        return True
+    if n in _GRAPH_STOPWORDS:
+        return True
+    return not re.search(r"[а-яёa-z]", n)   # no letter at all -> punctuation/number fragment

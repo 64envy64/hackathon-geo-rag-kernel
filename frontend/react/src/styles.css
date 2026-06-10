@@ -478,6 +478,7 @@ details.trace[open] summary .chev { transform: rotate(180deg); }
 .graph-canvas svg { display: block; width: 100%; height: auto; }
 .gedge { stroke: var(--line-2); stroke-width: 1.5; transition: stroke var(--ease); }
 .gedge.hot { stroke: var(--accent); stroke-width: 2; }
+.gedge-hit { stroke: transparent; stroke-width: 14; cursor: pointer; }
 .gedge-label { font: 9px var(--mono); fill: var(--faint); }
 .gnode { cursor: pointer; transition: transform var(--ease-out); }
 .gnode .halo { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; transition: stroke var(--ease), filter var(--ease); }
@@ -485,6 +486,9 @@ details.trace[open] summary .chev { transform: rotate(180deg); }
 .gnode.center .halo { stroke-width: 2.5; }
 .gnode .gname { font: 600 11px var(--font); fill: var(--text); pointer-events: none; }
 .gnode .gtype { font: 9px var(--font); fill: var(--faint); pointer-events: none; }
+.graph-zoom { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 2; }
+.graph-zoom .btn { width: 30px; height: 30px; padding: 0; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.graph-hint { margin-top: 8px; text-align: center; }
 
 /* ── evidence panel ────────────────────────────────────── */
 .ev-backdrop { position: fixed; inset: 0; background: rgba(20, 22, 30, 0.28); opacity: 0; pointer-events: none; transition: opacity 220ms ease; z-index: 50; }

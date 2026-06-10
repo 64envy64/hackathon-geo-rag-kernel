@@ -177,6 +177,12 @@ export interface GraphSearchResult {
 
 export interface Neighborhood { entities: GraphEntity[]; relations: GraphRelation[]; }
 
+export interface GraphCommunitySubgraph {
+  community: GraphCommunitySummary;
+  entities: GraphEntity[];
+  relations: GraphRelation[];
+}
+
 export function graphSearch(question: string, docIds: string[] = []): Promise<GraphSearchResult> {
   const filters = docIds.length ? { doc_ids: docIds } : undefined;
   return http<GraphSearchResult>("/graph/search", {
@@ -192,6 +198,10 @@ export function graphNeighborhood(entityId: string, depth = 1): Promise<Neighbor
 
 export function graphCommunities(limit = 20, depth = 4): Promise<{ method: string; communities: GraphCommunitySummary[] }> {
   return http<{ method: string; communities: GraphCommunitySummary[] }>(`/graph/communities?limit=${limit}&depth=${depth}`);
+}
+
+export function graphCommunitySubgraph(communityId: string, depth = 4): Promise<GraphCommunitySubgraph> {
+  return http<GraphCommunitySubgraph>(`/graph/communities/${encodeURIComponent(communityId)}/subgraph?depth=${depth}`);
 }
 
 export function findEntities(name?: string, type?: string): Promise<GraphEntity[]> {
