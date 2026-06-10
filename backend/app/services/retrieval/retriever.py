@@ -124,6 +124,7 @@ def retrieve(req: QueryRequest, config: RetrievalConfig | None = None) -> Retrie
                            "object": r.object_entity_id,
                            "page": r.source_refs[0].page_number if r.source_refs else None,
                            "evidence_refs": len(r.source_refs)} for r in graph["relations"]],
+            "community_summaries": graph.get("community_summaries", []),
         }
     return RetrievalTrace(
         route=route, retrieved=len(hits), reranked=reranked,

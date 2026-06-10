@@ -54,11 +54,23 @@ export interface RetrievedChunk {
   text?: string; text_preview?: string; bbox?: BBox | null; bboxes?: BBox[]; source?: string;
 }
 
+export interface GraphCommunityEvidence {
+  relation_id: string; doc_id: string; page_number: number; bbox?: BBox | null; quote?: string | null;
+}
+
+export interface GraphCommunitySummary {
+  community_id: string; label: string; method: string; summary: string;
+  entity_count: number; relation_count: number;
+  entity_type_counts?: Record<string, number>;
+  entity_ids?: string[]; relation_ids?: string[];
+  evidence?: GraphCommunityEvidence[];
+}
+
 export interface RetrievalTrace {
   route: string; retrieved: number; reranked: number;
   reranker_model_id?: string; rerank_candidate_cap?: number;
   candidates?: RetrievedChunk[]; facts?: Fact[];
-  subgraph?: { entities?: unknown[]; relations?: unknown[] };
+  subgraph?: { entities?: unknown[]; relations?: unknown[]; community_summaries?: GraphCommunitySummary[] };
   query_plan?: Record<string, unknown>;
 }
 
@@ -159,6 +171,7 @@ export interface GraphEvidence {
 
 export interface GraphSearchResult {
   entities: GraphEntity[]; relations: GraphRelation[]; evidence: GraphEvidence[];
+  community_summaries?: GraphCommunitySummary[];
 }
 
 export interface Neighborhood { entities: GraphEntity[]; relations: GraphRelation[]; }
@@ -174,6 +187,10 @@ export function graphSearch(question: string, docIds: string[] = []): Promise<Gr
 
 export function graphNeighborhood(entityId: string, depth = 1): Promise<Neighborhood> {
   return http<Neighborhood>(`/graph/neighborhood/${encodeURIComponent(entityId)}?depth=${depth}`);
+}
+
+export function graphCommunities(limit = 20, depth = 4): Promise<{ method: string; communities: GraphCommunitySummary[] }> {
+  return http<{ method: string; communities: GraphCommunitySummary[] }>(`/graph/communities?limit=${limit}&depth=${depth}`);
 }
 
 export function findEntities(name?: string, type?: string): Promise<GraphEntity[]> {

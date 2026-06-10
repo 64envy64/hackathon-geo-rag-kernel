@@ -1,0 +1,7 @@
+# Fast deterministic route map for baseline eval / live demo reingest.
+# Full bake-off selected route map remains data/ocr_routes.yaml; this profile disables only
+# CPU-heavy figure captioning so REPORT ingest finishes quickly and keeps text/table evidence.
+
+text_ocr: tesseract-rus
+table_formula: tesseract-table
+figure_vlm: null

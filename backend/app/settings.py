@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # ── providers ──
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_timeout_s: float = 300.0
     deepseek_api_key: str = ""
     vllm_base_url: str = "http://vllm:8000/v1"
     # Local Ollama endpoint (OpenAI-compatible; M1/CPU dev box zero-egress path).

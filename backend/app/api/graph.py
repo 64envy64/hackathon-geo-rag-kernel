@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.schemas.entities import Entity
 from app.schemas.query import QueryRequest
+from app.services.graph.community import build_community_summaries
 from app.services.graph.store import get_graph_store
 from app.services.retrieval.graph_retriever import graph_for_query
 
@@ -35,6 +36,19 @@ def neighborhood(entity_id: str, depth: int = 1) -> dict:
     }
 
 
+@router.get("/communities")
+def communities(tenant_id: str = "default", limit: int = 20, depth: int = 4) -> dict:
+    """Evidence-backed connected-component/ego summaries for the graph panel."""
+    return {
+        "method": "deterministic_evidence_backed_v1",
+        "communities": build_community_summaries(
+            tenant_id=tenant_id,
+            limit=max(1, min(limit, 100)),
+            depth=max(1, min(depth, 8)),
+        ),
+    }
+
+
 @router.post("/search")
 def search(req: QueryRequest) -> dict:
     """Question -> the entity multi-hop subgraph + the evidence chunks it routes to."""
@@ -44,4 +58,5 @@ def search(req: QueryRequest) -> dict:
         "relations": [r.model_dump() for r in g["relations"]],
         "evidence": [{"doc_id": c.doc_id, "page_number": c.page_number, "quote": c.text,
                       "bbox": c.bbox.model_dump() if c.bbox else None} for c in g["evidence"]],
+        "community_summaries": g.get("community_summaries", []),
     }

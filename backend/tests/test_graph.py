@@ -10,6 +10,7 @@ from app.schemas.parsed import Block, BlockType, ParsedPage
 from app.schemas.query import QueryRequest
 from app.schemas.relations import Predicate, Relation
 from app.services.graph.extract import extract_graph
+from app.services.graph.community import build_community_summaries, summarize_subgraph
 from app.services.graph.normalize import canonicalize
 from app.services.graph.store import GraphIntegrityError, InMemoryGraphStore, validate_relation
 from app.services.parsing.parsed_adapter import build_parsed_document
@@ -140,6 +141,11 @@ def test_multihop_returns_evidence_not_graph_facts():
     # evidence is a CITABLE chunk (page+bbox+quote), not a graph fact
     assert ev.source == "graph" and ev.bbox is not None and ev.page_number == 42
     assert ev.text and ev.text in parsed.pages[0].blocks[0].text
+    assert out["community_summaries"], "graph search should surface evidence-backed community summaries"
+    summary = out["community_summaries"][0]
+    assert summary["method"] == "deterministic_evidence_backed_v1"
+    assert summary["evidence"] and summary["evidence"][0]["bbox"] is not None
+    assert "скважина 247" in summary["summary"]
 
 
 def test_suite_well_core_study_block_routes_multihop():
@@ -262,3 +268,30 @@ def test_entity_node_only_no_overlapping_edge_yields_no_evidence():
     gs_mod._store = store
     out = graph_for_query(QueryRequest(question="скважина 999?"))
     assert out["evidence"] == []
+
+
+def test_community_summary_is_source_backed():
+    parsed = _doc("В скважине 247 вскрыт пласт БС10; по пласту БС10 проведены исследования.")
+    ents, rels = extract_graph(parsed, generation_id="g1")
+    summary = summarize_subgraph(ents, rels)
+
+    assert summary is not None
+    assert summary["community_id"].startswith("comm_")
+    assert summary["relation_count"] == len(rels)
+    assert all(ev["quote"] in parsed.pages[0].blocks[0].text for ev in summary["evidence"])
+    assert all(ev["bbox"] is not None for ev in summary["evidence"])
+
+
+def test_build_community_summaries_scans_store_components():
+    import app.services.graph.store as gs_mod
+
+    store = InMemoryGraphStore()
+    ents, rels = extract_graph(_doc("В скважине 247 вскрыт пласт БС10."), generation_id="g1")
+    store.upsert_entities(ents)
+    store.upsert_relations(rels)
+    gs_mod._store = store
+
+    summaries = build_community_summaries()
+    assert len(summaries) == 1
+    assert summaries[0]["evidence"]
+    assert summaries[0]["entity_count"] >= 2

@@ -7,7 +7,7 @@ import json
 
 import app.services.gateway.providers as P
 from app.services.gateway.policy import ChatRequest, EndpointCapability, Modality
-from app.services.gateway.providers import OllamaProvider, parse_json_defensively, strip_think
+from app.services.gateway.providers import OpenRouterProvider, OllamaProvider, parse_json_defensively, strip_think
 
 EP = EndpointCapability(model_id="qwen3:4b", provider="ollama", modalities=[Modality.text],
                         structured_outputs=True, context_length=32768, zdr=True,
@@ -155,3 +155,17 @@ def test_ollama_respects_larger_caller_budget(monkeypatch):
         EP, ChatRequest(task="answer", messages=[{"role": "user", "content": "в"}],
                         max_tokens=8192))
     assert _FakeClient.calls[0]["json"]["max_tokens"] == 8192
+
+
+def test_openrouter_defensively_parses_structured_json(monkeypatch):
+    obj = {"answer": "ок", "claims": []}
+    _install(monkeypatch, [_resp("<think>x</think>```json\n" + json.dumps(obj, ensure_ascii=False) + "\n```")])
+    schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
+    res = OpenRouterProvider("https://openrouter.ai/api/v1", "secret", timeout=222).chat(
+        EP.model_copy(update={"provider": "deepinfra", "egress": "remote"}),
+        ChatRequest(task="answer", messages=[{"role": "user", "content": "в"}],
+                    response_schema=schema))
+    assert res.obj == obj
+    assert res.text == "```json\n" + json.dumps(obj, ensure_ascii=False) + "\n```"
+    assert _FakeClient.calls[0]["json"]["provider"] == {"order": ["deepinfra"], "allow_fallbacks": False}
+    assert _FakeClient.calls[0]["headers"]["Authorization"] == "Bearer secret"

@@ -7,6 +7,7 @@ from app.schemas.query import QueryRequest, RetrievedChunk
 from app.schemas.documents import DocStatus
 from app.services.facts.extract import _FORMATION, _WELL
 from app.services.graph.extract import _SUITE
+from app.services.graph.community import summarize_subgraph
 from app.services.graph.normalize import canonicalize
 from app.services.graph.store import get_graph_store
 
@@ -79,4 +80,10 @@ def graph_for_query(req: QueryRequest, max_hops: int = 2, limit: int = 8) -> dic
                 break
         if len(evidence) >= limit:
             break
-    return {"entities": sub["entities"], "relations": relations, "evidence": evidence}
+    community = summarize_subgraph(sub["entities"], relations)
+    return {
+        "entities": sub["entities"],
+        "relations": relations,
+        "evidence": evidence,
+        "community_summaries": [community] if community else [],
+    }

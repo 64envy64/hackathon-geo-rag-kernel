@@ -249,6 +249,7 @@ function TraceDetails({ a, openEvidence }: { a: Answer; openEvidence: (t: Eviden
   const sub = t.subgraph ?? {};
   const subEntities = Array.isArray(sub.entities) ? sub.entities.length : 0;
   const subRelations = Array.isArray(sub.relations) ? sub.relations.length : 0;
+  const communities = Array.isArray(sub.community_summaries) ? sub.community_summaries.length : 0;
 
   return (
     <details className="trace">
@@ -262,6 +263,7 @@ function TraceDetails({ a, openEvidence }: { a: Answer; openEvidence: (t: Eviden
           {subEntities + subRelations > 0 && (
             <KV k="Подграф" v={`${subEntities} сущн. · ${subRelations} связей`} />
           )}
+          {communities > 0 && <KV k="Сводки" v={String(communities)} />}
           {(t.candidates?.length ?? 0) > 0 && <KV k="Кандидаты" v={String(t.candidates!.length)} />}
         </div>
         {facts.length > 0 && (

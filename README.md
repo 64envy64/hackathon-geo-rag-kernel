@@ -10,10 +10,10 @@ Full plan: [`../GEO_RAG_PLAN_V2.md`](../GEO_RAG_PLAN_V2.md). Current state: cont
 (policy/preflight/audit) + Redis/Dramatiq JobQueue + a **real** multi-format
 ingest→OCR(routes)→ParsedDocument→chunk→Qdrant hybrid-index→FACTS→rerank→cited-answer→bbox-viewer
 spine. OCR routing is multi-primary: `tesseract-rus` for text, `tesseract-table` for
-table/formula structure, `gemma3-vlm` for figure descriptions. GraphRAG is **graph-lite**:
-source-grounded entity/relation extraction, optional LLM structured extraction, Neo4j drop-in,
-and query planning over vector/BM25/facts/graph/table/figure substrates. Full React demo UI exists;
-remaining frontend work is polish, not backend plumbing.
+table/formula structure, `gemma3-vlm` for figure descriptions. GraphRAG includes source-grounded
+entity/relation extraction, optional LLM structured extraction, Neo4j drop-in, evidence-backed
+community summaries, and query planning over vector/BM25/facts/graph/table/figure substrates.
+Full React demo UI exists; remaining work is running final benchmark numbers on the target laptop.
 
 **Evidence viewer (hero):** open **`/viewer`** (zero-build vanilla, no npm) — ask a question, get a
 cited answer with a grounding badge, click a citation chip → the rendered page opens with the exact
@@ -26,6 +26,7 @@ to `/app` via `npm run build`. Citations are always LOCAL (page image + bbox), n
 cp .env.example .env                       # defaults: INFERENCE_MODE=remote, NO_NETWORK=true
 python -m venv .venv && source .venv/bin/activate
 pip install -e .                           # base deps only (light)
+bash scripts/fetch_samples.sh              # open-access REPORT sample (not committed)
 cd backend && uvicorn app.main:app --reload
 ```
 
@@ -99,12 +100,14 @@ Writes `reports/eval_<ts>.{json,md}`.
 Real prepared eval set:
 
 ```bash
+bash scripts/fetch_samples.sh
 bash scripts/eval.sh --questions ../eval_questions.jsonl --docs ../eval_documents.yaml \
-  --only REPORT --max-pages 1 --limit 1 --baselines full
+  --only REPORT
 ```
 
 The runner ingests referenced aliases, skips questions whose docs are not ingested, and writes
-`reports/eval_real_<ts>.{json,md}`. Use a larger `--max-pages`/no `--limit` for the final demo run.
+`reports/eval_real_<ts>.{json,md}`. The command above runs the full baseline ladder; use
+`--max-pages 1 --limit 1 --baselines full` only for quick smoke.
 
 ## Compliance audit
 ```bash
@@ -137,12 +140,15 @@ vLLM is an **external container only** (it depends on the `openai` package) and 
 - **FACTS exact-match**: built — numeric-in-prose + table extraction (generation-versioned, replace-on-reingest), numeric/parameter queries hit FACTS first, and a post-generation numeric gate drops/abstains any answer number not backed by a Fact or cited chunk.
 - **Reranker accurate-mode**: built — `accurate` mode reranks at most 20 hybrid candidates via `RERANKER_MODE`; `fast`/`auto` stay RRF-only.
 - **bbox-viewer**: built — `/viewer` (vanilla, zero-build) + a React `PageBboxViewer` (`npm run build` → `/app`). Click-citation → page image with the bbox region highlighted. Backend serves `GET /documents/{doc_id}/pages/{n}/image`.
-- **graph-lite (GraphRAG)**: built — deterministic entity normalization (`скв.247`≡`скважина №247`,
+- **GraphRAG**: built — deterministic entity normalization (`скв.247`≡`скважина №247`,
   `Ю₁³`≡`Ю1-3`), entities/relations extracted per generation (replace-on-reingest), and every edge
   carries enforced `source_refs` (no citation = no edge, rejected at upsert). Optional
   `GRAPH_EXTRACTION_MODE=hybrid|llm` adds ModelGateway structured extraction for field/well/
   formation/suite/horizon/parameter/unit/date/study relations, with rule fallback. Query planning
-  now exposes vector/BM25/facts/graph/table/figure choices in the trace. No community summaries yet.
+  now exposes vector/BM25/facts/graph/table/figure choices in the trace. Community summaries are
+  deterministic and evidence-backed (`GET /graph/communities`,
+  `trace.subgraph.community_summaries`): they summarize connected/ego communities from already
+  validated edges and include page+bbox quote refs, but they never replace cited edge evidence.
 - **Persisted infra**: compose provides Postgres/Redis/Qdrant/Neo4j; the local demo `.env` points
   metadata/jobs to Postgres, queue to Redis/Dramatiq, index to Qdrant, graph to Neo4j. Tests keep
   memory fallbacks. Dedup is **tenant-scoped** (`find_by_sha(sha, tenant_id)`); a duplicate-content
@@ -181,7 +187,7 @@ pytest          # offline; verifies stub run, fail-closed routing, forbidden ban
 ```
 
 ## Status
-Backend/data plane is at hackathon MVP level with honest limitations: graph is still graph-lite
-(no community summaries), VLM is functional but slow on CPU/M1, and final production choice between
-local Ollama/vLLM and OpenRouter open-weight remains a deployment decision. The main remaining item
-the user requested is UI polish/demo choreography.
+Backend/data plane is at hackathon MVP level with honest limitations: VLM is functional but slow on
+CPU/M1, and final production choice between local Ollama/vLLM and OpenRouter open-weight remains a
+deployment decision. The main remaining item before presentation is running the final live benchmark
+and UI click-through on the target laptop.

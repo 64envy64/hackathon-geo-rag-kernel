@@ -76,7 +76,11 @@ class ModelGateway:
         if ep.egress == "remote":
             if not self.s.openrouter_api_key:
                 use_stub = True  # no creds -> safe stub
-            provider = OpenRouterProvider(self.s.openrouter_base_url, self.s.openrouter_api_key)
+            provider = OpenRouterProvider(
+                self.s.openrouter_base_url,
+                self.s.openrouter_api_key,
+                timeout=self.s.openrouter_timeout_s,
+            )
         elif ep.provider == "ollama":
             # local Ollama needs NO api key — the missing-credentials stub fallback
             # above must never trigger here (only NO_NETWORK stubs it).

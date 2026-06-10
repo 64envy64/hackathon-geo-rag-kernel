@@ -84,6 +84,19 @@ def test_provider_for_dispatches_ollama_with_base_url():
     assert is_stub2 is True
 
 
+def test_provider_for_dispatches_openrouter_with_timeout():
+    from app.services.gateway.providers import OpenRouterProvider
+
+    s = Settings(inference_mode="remote", no_network=False, openrouter_api_key="test-key",
+                 openrouter_timeout_s=222, model_policy_path=POLICY_PATH)
+    gw = ModelGateway(s, ProviderPolicy.load(POLICY_PATH), InMemoryAuditSink())
+    ep = gw.select(ChatRequest(task="answer"))
+    provider, is_stub = gw._provider_for(ep)
+    assert isinstance(provider, OpenRouterProvider)
+    assert is_stub is False
+    assert provider.timeout == 222
+
+
 def test_forbidden_provider_is_rejected_even_if_in_table():
     pol = ProviderPolicy.load(POLICY_PATH)
     from app.services.gateway.policy import EndpointCapability

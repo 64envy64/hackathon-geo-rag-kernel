@@ -53,6 +53,14 @@ def test_router_classifies_table_question():
     assert body["query_plan"]["use_facts"] is True
 
 
+def test_graph_communities_endpoint_empty_store():
+    r = client.get("/graph/communities")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["method"] == "deterministic_evidence_backed_v1"
+    assert body["communities"] == []
+
+
 def test_router_does_not_match_ris_inside_porisosity():
     from app.services.retrieval.router import classify
 

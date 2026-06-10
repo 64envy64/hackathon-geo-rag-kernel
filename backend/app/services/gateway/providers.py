@@ -128,14 +128,9 @@ class _OpenAICompatProvider:
         if ep.provider not in ("vllm", "ollama"):
             payload["provider"] = {"order": [ep.provider], "allow_fallbacks": False}
         data = self._post(payload)
-        text = data["choices"][0]["message"]["content"]
+        text = strip_think(data["choices"][0]["message"]["content"])
         usage = data.get("usage", {})
-        obj = None
-        if req.response_schema is not None:
-            try:
-                obj = json.loads(text)
-            except json.JSONDecodeError:
-                obj = None
+        obj = parse_json_defensively(text) if req.response_schema is not None else None
         return ChatResult(
             text, obj,
             in_tokens=usage.get("prompt_tokens", 0),

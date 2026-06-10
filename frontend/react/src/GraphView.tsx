@@ -1,7 +1,14 @@
 // Граф: вопрос → подграф (сущности + связи с доказательствами), клик по сущности →
 // окрестность (SVG-диаграмма, ручная радиальная раскладка — без тяжёлых зависимостей).
 import { useMemo, useState } from "react";
-import type { EvidenceTarget, GraphEntity, GraphRelation, Neighborhood } from "./api";
+import type {
+  EvidenceTarget,
+  GraphCommunityEvidence,
+  GraphCommunitySummary,
+  GraphEntity,
+  GraphRelation,
+  Neighborhood,
+} from "./api";
 import { graphNeighborhood, graphSearch, targetFromSourceRef } from "./api";
 import { entityColor, entityTypeRu, errMsg, predicateRu } from "./ui";
 import type { ToastFn } from "./Toasts";
@@ -12,6 +19,7 @@ export function GraphView(props: { toast: ToastFn; openEvidence: (t: EvidenceTar
   const [busy, setBusy] = useState(false);
   const [entities, setEntities] = useState<GraphEntity[]>([]);
   const [relations, setRelations] = useState<GraphRelation[]>([]);
+  const [communities, setCommunities] = useState<GraphCommunitySummary[]>([]);
   const [searched, setSearched] = useState(false);
   const [center, setCenter] = useState<GraphEntity | null>(null);
   const [hood, setHood] = useState<Neighborhood | null>(null);
@@ -32,11 +40,13 @@ export function GraphView(props: { toast: ToastFn; openEvidence: (t: EvidenceTar
       const g = await graphSearch(question);
       setEntities(g.entities ?? []);
       setRelations(g.relations ?? []);
+      setCommunities(g.community_summaries ?? []);
       setSearched(true);
       setCenter(null);
       setHood(null);
       if (!(g.entities ?? []).length) toast("В графе не нашлось сущностей по этому вопросу", "info");
     } catch (e) {
+      setCommunities([]);
       toast(`Ошибка поиска по графу: ${errMsg(e)}`, "error");
     } finally {
       setBusy(false);
@@ -103,6 +113,17 @@ export function GraphView(props: { toast: ToastFn; openEvidence: (t: EvidenceTar
         </div>
       )}
 
+      {communities.length > 0 && (
+        <div style={{ marginTop: 22 }}>
+          <div className="sources-title">Сводки сообществ</div>
+          <div className="community-list fadeup">
+            {communities.map((c) => (
+              <CommunitySummaryRow key={c.community_id} c={c} openEvidence={openEvidence} />
+            ))}
+          </div>
+        </div>
+      )}
+
       {shownRelations.length > 0 && (
         <div style={{ marginTop: 22 }}>
           <div className="sources-title">
@@ -121,6 +142,49 @@ export function GraphView(props: { toast: ToastFn; openEvidence: (t: EvidenceTar
       )}
     </>
   );
+}
+
+function CommunitySummaryRow(props: {
+  c: GraphCommunitySummary;
+  openEvidence: (t: EvidenceTarget) => void;
+}) {
+  const { c, openEvidence } = props;
+  const evidence = c.evidence ?? [];
+  return (
+    <div className="card community-row lift">
+      <div className="community-head">
+        <b>{c.label}</b>
+        <span className="community-meta">
+          {c.entity_count} сущн. · {c.relation_count} связей
+        </span>
+      </div>
+      <div className="community-text">{c.summary}</div>
+      {evidence.length > 0 && (
+        <div className="community-evidence">
+          {evidence.slice(0, 3).map((ev, i) => (
+            <button
+              key={`${ev.relation_id}-${i}`}
+              className="page-link"
+              onClick={() => openEvidence(targetFromCommunityEvidence(ev, c.label))}
+            >
+              PDF стр. {ev.page_number}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function targetFromCommunityEvidence(ev: GraphCommunityEvidence, label: string): EvidenceTarget {
+  return {
+    docId: ev.doc_id,
+    page: ev.page_number,
+    bbox: ev.bbox ?? null,
+    bboxes: ev.bbox ? [ev.bbox] : [],
+    quote: ev.quote || "",
+    title: `${label} · PDF стр. ${ev.page_number}`,
+  };
 }
 
 /* ── relation row with evidence ────────────────────────── */

@@ -6,6 +6,7 @@
 docker compose --profile remote up -d postgres redis qdrant neo4j   # persisted профиль
 ollama pull qwen3:4b gemma3:4b                                      # локальные open-weight LLM/VLM
 cd kernel && uv sync --extra ingest --extra stores --extra embed
+bash scripts/fetch_samples.sh                                        # open-access REPORT sample
 # .env: INFERENCE_MODE=local, NO_NETWORK=false, EMBEDDER_MODE=bge-m3,
 #       RERANKER_MODE=bge-reranker-v2-m3, INDEX_BACKEND=qdrant, GRAPH_BACKEND=neo4j
 uv run uvicorn app.main:app --port 8000 &          # из backend/
@@ -18,8 +19,17 @@ UI: **http://localhost:8000/app** (React: upload → job progress → докум
 
 **Чистый корпус перед записью** (если в сторах остались тестовые документы — видно по
 лишним цитатам типа «Скважина 777»): `bash scripts/reset_corpus.sh --yes`, затем один
-чистый ingest REPORT. Для быстрого/детерминированного прогона можно временно выключить
-медленный VLM-маршрут: `figure_vlm: null` в `data/ocr_routes.yaml` (≈80 c/figure-стр. на CPU).
+чистый ingest REPORT. Для быстрого/детерминированного прогона используйте eval-профиль
+без медленного image-captioning:
+
+```bash
+OCR_ROUTES_PATH=data/ocr_routes_eval.yaml \
+  uv run --extra ingest --extra stores --extra embed \
+  python -m app.services.ingest.cli data/samples/ngtp_36_2015_palyanovskoye_bazhenov.pdf
+```
+
+Full route-map остаётся в `data/ocr_routes.yaml`: `figure_vlm=gemma3-vlm`
+(≈80 c/figure-стр. на CPU) и подтверждается bakeoff-отчётом.
 
 ---
 
@@ -51,8 +61,9 @@ curl -sX POST localhost:8000/query -H 'Content-Type: application/json' \
 Ожидание: маршрутизация по графу `баженовская свита → скважина 153 / 601`
 (`trace.subgraph` непуст: сущности+рёбра), evidence-чанки со **стр. 2/9/10** с bbox —
 ответ цитирует чанки-доказательства рёбер, а не «факты из графа» (no citation = no edge).
-Графовая панель UI показывает соседство сущности. Read-only API:
-`GET /graph/entities`, `GET /graph/neighborhood/{id}`, `POST /graph/search`.
+Графовая панель UI показывает соседство сущности и evidence-backed community summaries.
+Read-only API: `GET /graph/entities`, `GET /graph/neighborhood/{id}`,
+`GET /graph/communities`, `POST /graph/search`.
 
 ## Сценарий 3 — скан/таблица через OCR-маршруты
 
@@ -84,7 +95,7 @@ GPU-задача, в CPU-демо не входит (честная границ
 
 ```bash
 bash scripts/eval.sh --questions ../eval_questions.jsonl --docs ../eval_documents.yaml \
-  --only REPORT --baselines full          # open-corpus; --closed-book = ablation-потолок
+  --only REPORT                           # full ladder; --closed-book = ablation-потолок
 ```
 
 Метрики разделены честно: model-independent (retrieval/citation/abstention/graph_routed/latency)
