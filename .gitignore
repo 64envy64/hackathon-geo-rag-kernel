@@ -21,6 +21,7 @@ hf_cache/
 huggingface/
 .paddleocr/
 .deepseek/
+.ocr/                      # host tesseract lang packs (rus.traineddata) — fetched by scripts/run_host.ps1
 
 # Pipeline artifacts (idempotent, regenerated)
 data/rendered/
