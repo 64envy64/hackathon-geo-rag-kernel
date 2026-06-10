@@ -49,7 +49,39 @@ def test_local_mode_selects_local_egress_only():
     gw = _gw(mode="local")
     ep = gw.select(ChatRequest(task="answer"))
     assert ep.egress == "local"
-    assert ep.provider == "vllm"
+    # ollama endpoints are FIRST in the policy table -> they win ties in local mode
+    assert ep.provider == "ollama"
+    assert ep.model_id == "qwen3:4b"
+
+
+def test_local_mode_routes_vlm_to_gemma_via_ollama():
+    gw = _gw(mode="local")
+    ep = gw.select(ChatRequest(task="vlm", required_modalities=[Modality.image]))
+    assert ep.egress == "local"
+    assert ep.provider == "ollama"
+    assert ep.model_id == "gemma3:4b"
+
+
+def test_provider_for_dispatches_ollama_with_base_url():
+    from app.services.gateway.providers import OllamaProvider, StubProvider
+
+    s = Settings(inference_mode="local", no_network=False, model_policy_path=POLICY_PATH,
+                 ollama_base_url="http://localhost:11434/v1", ollama_timeout_s=321)
+    gw = ModelGateway(s, ProviderPolicy.load(POLICY_PATH), InMemoryAuditSink())
+    ep = gw.select(ChatRequest(task="answer"))
+    provider, is_stub = gw._provider_for(ep)
+    # ollama needs NO api key -> the missing-credentials stub fallback must NOT trigger
+    assert isinstance(provider, OllamaProvider)
+    assert is_stub is False
+    assert provider.base_url == "http://localhost:11434/v1"
+    assert provider.timeout == 321
+
+    # NO_NETWORK=true still forces the stub even for local ollama (hard offline switch)
+    s2 = Settings(inference_mode="local", no_network=True, model_policy_path=POLICY_PATH)
+    gw2 = ModelGateway(s2, ProviderPolicy.load(POLICY_PATH), InMemoryAuditSink())
+    provider2, is_stub2 = gw2._provider_for(gw2.select(ChatRequest(task="answer")))
+    assert isinstance(provider2, StubProvider)
+    assert is_stub2 is True
 
 
 def test_forbidden_provider_is_rejected_even_if_in_table():

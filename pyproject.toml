@@ -25,8 +25,11 @@ dependencies = [
 [project.optional-dependencies]
 # Document rendering / OCR (Day-1 bake-off plugs in here; OCR engines added as needed)
 ingest = ["pymupdf>=1.24", "pillow>=10.3", "pytesseract>=0.3.10"]
+# Multi-format parsing (Docling: DOCX + image layout/TableFormer/OCR). HEAVY — kept out of
+# base deps on purpose. DjVu needs the SYSTEM binary `ddjvu` (djvulibre), not a python dep.
+parse = ["docling>=2.0"]
 # Local embeddings / rerank (BGE-M3, bge-reranker). Inference SERVING is the vLLM container.
-embed = ["sentence-transformers>=3.0", "FlagEmbedding>=1.2"]
+embed = ["sentence-transformers>=3.0", "FlagEmbedding>=1.2", "transformers>=4.44.2,<5"]
 # Vector / graph / queue / db clients
 stores = ["qdrant-client>=1.10", "neo4j>=5.20", "redis>=5.0", "dramatiq[redis]>=1.16", "sqlalchemy>=2.0", "psycopg[binary]>=3.1"]
 # Evaluation — custom open-weight metrics ONLY (no ragas/no OpenAI evaluators).

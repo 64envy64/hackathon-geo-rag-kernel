@@ -4,7 +4,7 @@ import sys
 
 from app.schemas.query import QueryMode, QueryRequest, RetrievedChunk
 from app.services.indexing.index import SearchHit
-from app.services.rerank.reranker import StubReranker, _score_list
+from app.services.rerank.reranker import AutoFallbackReranker, StubReranker, _score_list
 
 
 class _FakeEmbedder:
@@ -49,6 +49,15 @@ class _FakeReranker:
             c.model_copy(update={"score": 1000.0 + i, "source": f"{c.source}+rerank"})
             for i, c in enumerate(reversed(candidates))
         ]
+
+
+class _FailingReranker:
+    model_id = "broken-cross-encoder"
+    calls = 0
+
+    def rerank(self, _question: str, _candidates: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        self.calls += 1
+        raise AttributeError("tokenizer API drift")
 
 
 def test_stub_reranker_is_not_noop_and_preserves_trace_source():
@@ -152,3 +161,48 @@ def test_accurate_mode_respects_lower_configured_cap(monkeypatch):
     assert trace.reranked == 3
     assert trace.rerank_candidate_cap == 3
     assert len(trace.candidates) == 3
+
+
+def test_auto_reranker_runtime_error_falls_back_to_stub(monkeypatch):
+    from app.services.retrieval import retriever
+
+    fake_index = _FakeIndex(n=3)
+    monkeypatch.setenv("RERANKER_MODE", "auto")
+    monkeypatch.setattr(retriever, "get_embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr(retriever, "get_index", lambda: fake_index)
+    monkeypatch.setattr(retriever, "get_reranker", lambda: _FailingReranker())
+
+    trace = retriever.retrieve(QueryRequest(question="candidate 2", mode=QueryMode.accurate, top_k=2))
+
+    assert trace.reranked == 3
+    assert trace.reranker_model_id == "stub-reranker-lexical"
+    assert all(c.source == "hybrid+rerank" for c in trace.candidates)
+
+
+def test_auto_fallback_reranker_switches_once_after_runtime_error():
+    primary = _FailingReranker()
+    wrapper = AutoFallbackReranker(primary)
+    candidates = [RetrievedChunk(chunk_id="a", doc_id="d", page_number=1, score=0.0,
+                                 text="пористость 12 процентов")]
+
+    first = wrapper.rerank("пористость", candidates)
+    second = wrapper.rerank("пористость", candidates)
+
+    assert primary.calls == 1
+    assert wrapper.model_id == "stub-reranker-lexical"
+    assert first[0].source == "hybrid+rerank"
+    assert second[0].source == "hybrid+rerank"
+
+
+def test_strict_reranker_runtime_error_raises(monkeypatch):
+    import pytest
+
+    from app.services.retrieval import retriever
+
+    monkeypatch.setenv("RERANKER_MODE", "bge-reranker-v2-m3")
+    monkeypatch.setattr(retriever, "get_embedder", lambda: _FakeEmbedder())
+    monkeypatch.setattr(retriever, "get_index", lambda: _FakeIndex(n=3))
+    monkeypatch.setattr(retriever, "get_reranker", lambda: _FailingReranker())
+
+    with pytest.raises(AttributeError, match="tokenizer API drift"):
+        retriever.retrieve(QueryRequest(question="candidate", mode=QueryMode.accurate, top_k=2))

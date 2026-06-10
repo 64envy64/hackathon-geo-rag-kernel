@@ -1,6 +1,8 @@
 """FACTS store behind a protocol. InMemory reference mirrors the chunk index exactly:
 replace-on-reingest by generation_id (upsert new, then deactivate other generations), so stale
-numeric facts never accumulate. A Postgres `facts` table implements the same protocol later."""
+numeric facts never accumulate. PostgresFactsStore (app.stores.pg) implements the same protocol
+on a shared `facts` table so facts written by the worker process are visible to the API process.
+Backend selection follows STORE_BACKEND (auto | memory | postgres, fail-closed strict mode)."""
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
@@ -74,9 +76,17 @@ _store: FactsStoreProtocol | None = None
 
 
 def get_facts_store() -> FactsStoreProtocol:
+    """Same auto/strict selection as the document store (one STORE_BACKEND knob)."""
     global _store
     if _store is None:
-        _store = InMemoryFactsStore()
+        from app.settings import get_settings
+        from app.stores import select_store_backend
+        s = get_settings()
+        if select_store_backend(s) == "postgres":
+            from app.stores.pg import PostgresFactsStore  # lazy: needs the 'stores' extra
+            _store = PostgresFactsStore(s.postgres_dsn)
+        else:
+            _store = InMemoryFactsStore()
     return _store
 
 

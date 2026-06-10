@@ -65,6 +65,54 @@ def test_extract_builds_grounded_edges():
     assert "скважина 247" in names and "БС10" in names
 
 
+def test_llm_structured_extraction_adds_grounded_edge(monkeypatch):
+    import app.services.gateway as gw_mod
+    import app.services.graph.extract as gx
+
+    class Settings:
+        graph_extraction_mode = "hybrid"
+        graph_llm_max_blocks = 3
+
+    class Result:
+        obj = {
+            "entities": [
+                {"name": "скважине 247", "type": "well"},
+                {"name": "керновые исследования", "type": "method"},
+            ],
+            "relations": [
+                {
+                    "subject": "скважине 247",
+                    "subject_type": "well",
+                    "predicate": "CORE_STUDY_PERFORMED",
+                    "object": "керновые исследования",
+                    "object_type": "method",
+                    "quote": "В скважине 247 выполнены керновые исследования",
+                },
+            ],
+        }
+
+    class Gateway:
+        def chat(self, req):
+            assert req.task == "extract"
+            assert req.require_structured_outputs is True
+            return Result(), object()
+
+    monkeypatch.setattr(gx, "get_settings", lambda: Settings())
+    monkeypatch.setattr(gw_mod, "get_gateway", lambda: Gateway())
+
+    ents, rels = extract_graph(
+        _doc("В скважине 247 выполнены керновые исследования баженовской свиты."),
+        generation_id="g1",
+    )
+
+    assert any(r.predicate == Predicate.core_study_performed and r.extraction_method == "llm" for r in rels)
+    edge = next(r for r in rels if r.predicate == Predicate.core_study_performed
+                and r.extraction_method == "llm")
+    assert edge.source_refs[0].bbox is not None
+    assert edge.source_refs[0].quote == "В скважине 247 выполнены керновые исследования"
+    assert {e.entity_type for e in ents} >= {EntityType.well, EntityType.method}
+
+
 def test_graph_replace_on_reingest():
     store = InMemoryGraphStore()
     for gen, text in [("g1", "В скважине 247 пласт БС10."), ("g2", "В скважине 248 пласт БС11.")]:
@@ -92,6 +140,32 @@ def test_multihop_returns_evidence_not_graph_facts():
     # evidence is a CITABLE chunk (page+bbox+quote), not a graph fact
     assert ev.source == "graph" and ev.bbox is not None and ev.page_number == 42
     assert ev.text and ev.text in parsed.pages[0].blocks[0].text
+
+
+def test_suite_well_core_study_block_routes_multihop():
+    from app.services.graph.store import get_graph_store
+    from app.services.retrieval.graph_retriever import graph_for_query
+
+    text = (
+        "Отложения баженовской свиты изучались на Пальяновской площади. "
+        "Однако два года назад была пробурена скв. 153. "
+        "В рамках выполнения петрофизических исследований была определена пористость "
+        "образцов керна и изучена проницаемость."
+    )
+    parsed = _doc(text)
+    ents, rels = extract_graph(parsed, generation_id="g1")
+    gs = get_graph_store()
+    gs.upsert_entities(ents)
+    gs.upsert_relations(rels)
+
+    out = graph_for_query(QueryRequest(
+        question="В каких скважинах, вскрывших баженовскую свиту, проводились исследования керна?"
+    ))
+
+    assert any(r.predicate == Predicate.mentions for r in out["relations"])
+    assert any(r.predicate == Predicate.core_study_performed for r in out["relations"])
+    assert out["evidence"]
+    assert any("скв. 153" in ev.text for ev in out["evidence"])
 
 
 def test_ingest_does_not_crash_on_bbox_less_block():  # robustness: bbox required on edges, but ingest degrades

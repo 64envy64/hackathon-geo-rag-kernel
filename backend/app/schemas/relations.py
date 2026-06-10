@@ -14,6 +14,7 @@ class Predicate(str, Enum):
     has_parameter = "HAS_PARAMETER"              # well|formation -> parameter (value in qualifiers)
     located_in = "LOCATED_IN"                    # field|well -> location
     studied_by = "STUDIED_BY"                    # entity -> method
+    core_study_performed = "CORE_STUDY_PERFORMED"  # well|formation|field -> core/lab study method
     mentions = "MENTIONS"                        # generic concept co-occurrence
 
 

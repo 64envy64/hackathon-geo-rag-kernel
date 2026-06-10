@@ -98,7 +98,91 @@ def test_content_metrics_assessed_when_real_gateway_labelled():
     qs = [EvalQuestion(id="q_gold", question="Какая пористость коллектора?",
                        expected_pages=[1], qtype="factoid", gold_value="18")]
     report = run_eval(qs, gateway_model="remote (live LLM)")
+    # config-level flag follows the label…
     assert report["content_metrics_assessed"] is True
-    # now the metric is COMPUTED (True/False), not suppressed to None — stub text won't contain "18"
+    # …but the per-CALL receipt wins (audit #6): the actual call was stubbed
+    # (egress=remote-simulated), so the metric is suppressed to None — a mislabeled gateway
+    # can never produce fake content scores.
     row = report["baselines"]["full"]["per_question"][0]
-    assert row["numeric_correct"] in (True, False)
+    assert row["numeric_correct"] is None
+
+
+def test_eval_reports_tz_metrics_latency_faithfulness_and_entities():
+    _seed_corpus()
+    qs = [EvalQuestion(id="q_ent", question="Какая пористость коллектора?",
+                       expected_pages=[1], qtype="factoid",
+                       expected_answer_contains=["пористость"],
+                       expected_entities=["пористость"])]
+    report = run_eval(qs, gateway_model="remote (live LLM)")
+    full = report["baselines"]["full"]
+    row = full["per_question"][0]
+    assert row["latency_ms"] >= 0
+    assert full["latency_ms"] >= 0
+    # the gateway label SAYS live, but the actual call was stubbed (egress=remote-simulated) —
+    # per-call receipt gating wins (audit #6): content metrics must be None, not a fake score.
+    assert row["faithfulness_proxy"] is None
+    assert row["entity_recall"] is None
+    assert "faithfulness_proxy" in render_md(report)
+
+
+def test_real_eval_loader_maps_aliases_to_doc_ids(tmp_path):
+    from app.services.eval.real import load_questions
+
+    qfile = tmp_path / "questions.jsonl"
+    qfile.write_text(
+        '{"id":"q1","type":"factoid","question":"вопрос","expected_doc":"A+REPORT",'
+        '"expected_pages":[2],"expected_answer_contains":["x"],"answerable":true}\n'
+        '{"id":"q2","type":"abstention","question":"нет данных","expected_doc":null,'
+        '"expected_pages":[],"answerable":false}\n'
+        '{"id":"q3","type":"factoid","question":"missing","expected_doc":"B",'
+        '"expected_pages":[3],"answerable":true}\n',
+        encoding="utf-8",
+    )
+
+    runnable, skipped = load_questions(str(qfile), {"A": "docA", "REPORT": "docR"})
+
+    assert [q.id for q in runnable] == ["q1", "q2"]
+    # gold docs feed DOC-AWARE metrics; retrieval stays OPEN-CORPUS (doc_ids empty) unless
+    # closed_book() is explicitly requested — else recall is inflated by the gold filter.
+    assert runnable[0].expected_doc_ids == ["docA", "docR"]
+    assert runnable[0].doc_ids == []
+    assert runnable[0].expected_pages == [2]
+    assert runnable[1].doc_ids == []
+    assert skipped == [{"id": "q3", "reason": "docs not ingested: ['B']"}]
+
+    from app.services.eval.real import closed_book
+    closed_book(runnable)
+    assert runnable[0].doc_ids == ["docA", "docR"]   # the opt-in ablation narrows the filter
+
+
+def test_real_eval_limit_marks_extra_questions_skipped():
+    from app.services.eval.real import apply_limit
+
+    questions = [
+        EvalQuestion(id="q1", question="one"),
+        EvalQuestion(id="q2", question="two"),
+        EvalQuestion(id="q3", question="three"),
+    ]
+
+    runnable, skipped = apply_limit(questions, [{"id": "q0", "reason": "already skipped"}], 2)
+
+    assert [q.id for q in runnable] == ["q1", "q2"]
+    assert skipped == [
+        {"id": "q0", "reason": "already skipped"},
+        {"id": "q3", "reason": "limited by --limit 2"},
+    ]
+
+
+def test_real_eval_select_ladder_filters_and_rejects_unknown():
+    from app.services.eval.real import select_ladder
+
+    selected = select_ladder("hybrid,full")
+
+    assert [name for name, _ in selected] == ["hybrid", "full"]
+    assert select_ladder("") is None
+    try:
+        select_ladder("missing")
+    except ValueError as exc:
+        assert "unknown baselines" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")

@@ -8,6 +8,7 @@ answer-contains / numeric correctness require a real gateway; the retrieval-side
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 
 from app.schemas.query import QueryFilters, QueryMode, QueryRequest
@@ -27,6 +28,7 @@ class EvalQuestion:
     doc_ids: list[str] = field(default_factory=list)        # retrieval filter (usually empty = all docs)
     expected_doc_ids: list[str] = field(default_factory=list)  # gold doc(s) for doc-aware recall
     gold_value: str | None = None
+    expected_entities: list[str] = field(default_factory=list)
 
 
 def _expected_hit(items, exp_docs: set[str], exp_pages: set[int]):
@@ -57,18 +59,64 @@ def _gold_number_present(gold_value: str, text: str) -> bool:
     return re.search(rf"(?<![\d.,]){g}(?![\d.,])", text.replace(",", ".")) is not None
 
 
+def _term_relevance(expected_terms: list[str], answer: str) -> float | None:
+    if not expected_terms:
+        return None
+    ans = (answer or "").lower()
+    return round(sum(1 for t in expected_terms if t.lower() in ans) / len(expected_terms), 3)
+
+
+def _entity_metrics(expected_entities: list[str], answer: str) -> tuple[float | None, float | None]:
+    if not expected_entities:
+        return None, None
+    gold = {e.lower().strip() for e in expected_entities if e.strip()}
+    pred = {e for e in gold if e in (answer or "").lower()}
+    # precision over gold-substring matches is TAUTOLOGICAL (always 1.0 when non-empty) — report
+    # None until an independent extractor exists; recall vs the gold set is the honest signal.
+    recall = round(len(pred) / len(gold), 3) if gold else None
+    return None, recall
+
+
+def _faithfulness_proxy(ans) -> bool | None:
+    answered = ans.grounding_status.value != "insufficient_evidence"
+    if not answered:
+        return None   # abstention is scored by abstention_correct; True here inflates the mean
+    citation_ids = {c.citation_id for c in ans.citations}
+    if not ans.claims:
+        return False
+    return all(cl.citation_ids and set(cl.citation_ids) <= citation_ids for cl in ans.claims)
+
+
+def _claim_cited_pages(ans) -> list | None:
+    """Citations actually REFERENCED by claims (claim-level). None when claims carry no ids —
+    then the caller falls back to all citations (and the metric is weaker, see README)."""
+    by_id = {c.citation_id: c for c in ans.citations}
+    refs = [by_id[cid] for cl in (ans.claims or []) for cid in (cl.citation_ids or []) if cid in by_id]
+    return refs or None
+
+
 def _evaluate_question(q: EvalQuestion, cfg: RetrievalConfig, assess_content: bool) -> dict:
     req = QueryRequest(question=q.question, mode=QueryMode.auto, top_k=8,
                        filters=QueryFilters(doc_ids=q.doc_ids), include_trace=True)
+    t0 = time.perf_counter()
     trace = retrieve(req, cfg)
     ans = answer_question(req, trace)
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     answered = ans.grounding_status.value != "insufficient_evidence"
+    # a stubbed gateway can hide behind a wrong env label — gate content metrics by the CALL's
+    # actual egress (stub provider stamps 'remote-simulated'), not by configuration alone.
+    assess_content = assess_content and ans.egress != "remote-simulated"
     ans_low = (ans.answer or "").lower()
     exp_docs, exp_pages = set(q.expected_doc_ids), set(q.expected_pages)
-    cite_hit = _expected_hit(ans.citations, exp_docs, exp_pages)
+    # claim-level when the LLM linked claims->citations; else all citations (weaker, by design)
+    cite_hit = _expected_hit(_claim_cited_pages(ans) or ans.citations, exp_docs, exp_pages)
     # graph "routed" == traversal found an actual EDGE (relation), not merely an entity name match
     relations = (ans.trace.subgraph or {}).get("relations") if ans.trace else None
     is_multihop = q.qtype.startswith("multi_hop")
+    # entity/faithfulness score the ANSWER TEXT/claims -> content metrics, None under the stub
+    # (same honesty gate as answer_contains: never a false-negative against placeholder text).
+    entity_precision, entity_recall = (_entity_metrics(q.expected_entities, ans.answer or "")
+                                       if assess_content else (None, None))
     return {
         "id": q.id,
         # model-INDEPENDENT (meaningful offline):
@@ -76,6 +124,12 @@ def _evaluate_question(q: EvalQuestion, cfg: RetrievalConfig, assess_content: bo
         "citation_accuracy": (cite_hit if answered else None),
         "abstention_correct": (answered == q.answerable),
         "graph_routed": (bool(relations) if is_multihop else None),
+        "faithfulness_proxy": (_faithfulness_proxy(ans) if assess_content else None),
+        "answer_relevance": (_term_relevance(q.expected_answer_contains, ans.answer or "")
+                             if (assess_content and q.expected_answer_contains and answered) else None),
+        "entity_precision": entity_precision,
+        "entity_recall": entity_recall,
+        "latency_ms": latency_ms,
         # answer-content: ONLY assessable with a real LLM (gated to None under the stub, regardless
         # of whether gold fields are populated — these would be false-negatives against stub text).
         "answer_contains": (all(k.lower() in ans_low for k in q.expected_answer_contains)
@@ -85,15 +139,20 @@ def _evaluate_question(q: EvalQuestion, cfg: RetrievalConfig, assess_content: bo
     }
 
 
-_METRIC_KEYS = ["retrieval_recall", "citation_accuracy", "abstention_correct",
-                "graph_routed", "answer_contains", "numeric_correct"]
+_RATE_METRIC_KEYS = ["retrieval_recall", "citation_accuracy", "abstention_correct",
+                     "graph_routed", "faithfulness_proxy", "answer_contains", "numeric_correct"]
+_MEAN_METRIC_KEYS = ["answer_relevance", "entity_precision", "entity_recall", "latency_ms"]
+_METRIC_KEYS = [*_RATE_METRIC_KEYS, *_MEAN_METRIC_KEYS]
 
 
 def _aggregate(rows: list[dict]) -> dict:
     out: dict = {}
-    for key in _METRIC_KEYS:
+    for key in _RATE_METRIC_KEYS:
         vals = [r[key] for r in rows if r[key] is not None]
         out[key] = round(sum(1 for v in vals if v) / len(vals), 3) if vals else None
+    for key in _MEAN_METRIC_KEYS:
+        vals = [r[key] for r in rows if r[key] is not None]
+        out[key] = round(sum(float(v) for v in vals) / len(vals), 3) if vals else None
     return out
 
 
@@ -114,8 +173,11 @@ def run_eval(questions: list[EvalQuestion], ladder: list | None = None,
         "n_questions": len(questions),
         "gateway_model": gateway_model,
         "content_metrics_assessed": assess_content,
-        "model_independent": ["retrieval_recall", "citation_accuracy", "abstention_correct", "graph_routed"],
-        "needs_real_llm": ["answer_contains", "numeric_correct"],
+        "model_independent": ["retrieval_recall", "citation_accuracy", "abstention_correct",
+                              "graph_routed", "latency_ms"],
+        "needs_real_llm": ["answer_contains", "numeric_correct", "answer_relevance",
+                           "faithfulness_proxy", "entity_precision", "entity_recall"],
+        "latency_metric": "latency_ms",
         "baselines": baselines,
     }
 
@@ -124,12 +186,13 @@ def render_md(report: dict) -> str:
     lines = ["# Eval — baseline ladder", "",
              f"_questions: {report['n_questions']} · gateway: `{report['gateway_model']}`_  ",
              "answer_contains/numeric_correct require a real LLM gateway; the rest are model-independent.", "",
-             "| baseline | retrieval_recall | citation_accuracy | abstention_correct | graph_routed | answer_contains | numeric_correct |",
-             "|---|---|---|---|---|---|---|"]
+             "| baseline | retrieval_recall | citation_accuracy | abstention_correct | graph_routed | faithfulness_proxy | answer_relevance | entity_recall | latency_ms | answer_contains | numeric_correct |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for name, agg in report["baselines"].items():
         lines.append(f"| {name} | {agg['retrieval_recall']} | {agg['citation_accuracy']} | "
-                     f"{agg['abstention_correct']} | {agg['graph_routed']} | {agg['answer_contains']} | "
-                     f"{agg['numeric_correct']} |")
+                     f"{agg['abstention_correct']} | {agg['graph_routed']} | {agg['faithfulness_proxy']} | "
+                     f"{agg['answer_relevance']} | {agg['entity_recall']} | {agg['latency_ms']} | "
+                     f"{agg['answer_contains']} | {agg['numeric_correct']} |")
     return "\n".join(lines)
 
 

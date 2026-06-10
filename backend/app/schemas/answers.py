@@ -15,6 +15,7 @@ class Citation(BaseModel):
     quote: str = ""
     bbox: BBox | None = None                 # primary region (best query overlap)
     bboxes: list[BBox] = Field(default_factory=list)   # all regions in the chunk (for the viewer)
+    chunk_type: str = "text"   # figure_caption = VLM description (UI labels it; not page text)
 
 
 class Claim(BaseModel):

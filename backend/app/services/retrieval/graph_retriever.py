@@ -4,6 +4,7 @@ The graph never answers — it only routes to citable chunks; an edge with no ch
 from __future__ import annotations
 
 from app.schemas.query import QueryRequest, RetrievedChunk
+from app.schemas.documents import DocStatus
 from app.services.facts.extract import _FORMATION, _WELL
 from app.services.graph.extract import _SUITE
 from app.services.graph.normalize import canonicalize
@@ -35,9 +36,35 @@ def graph_for_query(req: QueryRequest, max_hops: int = 2, limit: int = 8) -> dic
         return {"entities": [], "relations": [], "evidence": []}
 
     sub = store.traverse(start, max_hops=max_hops)
+    allowed_docs = set(req.filters.doc_ids or [])
+    unfiltered = False
+    if not allowed_docs:
+        try:
+            from app.store import get_store
+            docs = get_store().list_documents()
+        except Exception:
+            docs = None
+        if docs is None:
+            # metadata store unavailable -> fail CLOSED: an orphan graph edge must not become
+            # a citation whose document 404s (persistent Neo4j + dead doc store is that case).
+            sub = {"entities": sub["entities"], "relations": []}
+        elif docs:
+            allowed_docs = {d.doc_id for d in docs if d.status == DocStatus.indexed}
+            if not allowed_docs:
+                sub = {"entities": sub["entities"], "relations": []}  # docs exist, none indexed
+        else:
+            unfiltered = True   # EMPTY store: dev/test pass-through (graph built without metadata)
+    relations = []
+    for r in sub["relations"]:
+        if unfiltered:
+            relations.append(r)
+            continue
+        refs = [sr for sr in r.source_refs if sr.doc_id in allowed_docs]
+        if refs:
+            relations.append(r.model_copy(update={"source_refs": refs}))
     seen: set[tuple[str, int, str]] = set()
     evidence: list[RetrievedChunk] = []
-    for r in sub["relations"]:
+    for r in relations:
         for sr in r.source_refs:
             key = (sr.doc_id, sr.page_number, (sr.quote or "")[:80])
             if key in seen:
@@ -52,4 +79,4 @@ def graph_for_query(req: QueryRequest, max_hops: int = 2, limit: int = 8) -> dic
                 break
         if len(evidence) >= limit:
             break
-    return {"entities": sub["entities"], "relations": sub["relations"], "evidence": evidence}
+    return {"entities": sub["entities"], "relations": relations, "evidence": evidence}

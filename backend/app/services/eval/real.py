@@ -2,7 +2,8 @@
 eval_documents.yaml) on ACTUALLY ingested documents — not the toy demo corpus.
 
     uv run --extra ingest python -m app.services.eval.real \
-        --questions ../eval_questions.jsonl --docs ../eval_documents.yaml [--only REPORT,A] [--max-pages N]
+        --questions ../eval_questions.jsonl --docs ../eval_documents.yaml \
+        [--only REPORT,A] [--max-pages N] [--limit N] [--baselines full]
 
 Aliases (A/B/REPORT) resolve to real doc_ids after ingest; questions whose docs were not ingested
 are SKIPPED and reported (so a partial run on just the field report is honest, not silently wrong).
@@ -13,7 +14,7 @@ import json
 import sys
 from pathlib import Path
 
-from .run import EvalQuestion, render_md, run_eval
+from .run import LADDER, EvalQuestion, render_md, run_eval
 
 
 def load_aliases(docs_yaml: str) -> dict:
@@ -77,16 +78,49 @@ def load_questions(questions_jsonl: str, alias_to_id: dict[str, str]) -> tuple[l
         if missing:
             skipped.append({"id": o["id"], "reason": f"docs not ingested: {missing}"})
             continue
+        gold_docs = _expected_doc_ids(exp, alias_to_id)
         runnable.append(EvalQuestion(
             id=o["id"], question=o["question"], qtype=o.get("type", "factoid"),
             expected_pages=o.get("expected_pages", []) or [],
             expected_answer_contains=o.get("expected_answer_contains", []) or [],
             answerable=bool(o.get("answerable", True)),
             requires_report=bool(o.get("requires_report", False)),
-            expected_doc_ids=_expected_doc_ids(exp, alias_to_id),
+            # gold docs feed DOC-AWARE recall/citation; retrieval stays OPEN-CORPUS by default
+            # (closed_book() narrows the filter explicitly — otherwise recall is inflated).
+            expected_doc_ids=gold_docs,
             gold_value=o.get("gold_value"),
+            expected_entities=o.get("expected_entities", []) or [],
         ))
     return runnable, skipped
+
+
+def closed_book(questions: list[EvalQuestion]) -> list[EvalQuestion]:
+    """Opt-in ablation: restrict retrieval to each question's gold doc(s). NOT the default —
+    open-corpus is the honest setting; this exists to measure the in-document ceiling."""
+    for q in questions:
+        q.doc_ids = list(q.expected_doc_ids)
+    return questions
+
+
+def apply_limit(runnable: list[EvalQuestion], skipped: list[dict], limit: int) -> tuple[list[EvalQuestion], list[dict]]:
+    if limit <= 0 or len(runnable) <= limit:
+        return runnable, skipped
+    limited = runnable[limit:]
+    return runnable[:limit], [
+        *skipped,
+        *[{"id": q.id, "reason": f"limited by --limit {limit}"} for q in limited],
+    ]
+
+
+def select_ladder(names_csv: str):
+    names = [n.strip() for n in names_csv.split(",") if n.strip()]
+    if not names:
+        return None
+    known = {name: cfg for name, cfg in LADDER}
+    missing = [name for name in names if name not in known]
+    if missing:
+        raise ValueError(f"unknown baselines {missing}; expected one of {list(known)}")
+    return [(name, known[name]) for name in names]
 
 
 def main() -> None:
@@ -99,10 +133,13 @@ def main() -> None:
     docs = opt("--docs")
     if not questions or not docs:
         print("usage: python -m app.services.eval.real --questions <jsonl> --docs <yaml> "
-              "[--only A,B,REPORT] [--max-pages N]")
+              "[--only A,B,REPORT] [--max-pages N] [--limit N] [--baselines full] [--closed-book]")
         raise SystemExit(2)
     only = set(opt("--only", "").split(",")) - {""} or None
     max_pages = int(opt("--max-pages", "0"))
+    limit = int(opt("--limit", "0"))
+    ladder = select_ladder(opt("--baselines", ""))
+    use_closed_book = "--closed-book" in args
 
     from app.settings import REPO_ROOT, get_settings
 
@@ -113,6 +150,9 @@ def main() -> None:
     aliases = load_aliases(str(dpath))
     alias_to_id = ingest_aliases(aliases, search_dirs, only, max_pages)
     runnable, skipped = load_questions(str(qpath), alias_to_id)
+    if use_closed_book:
+        runnable = closed_book(runnable)
+    runnable, skipped = apply_limit(runnable, skipped, limit)
     print(f"\nrunnable questions: {len(runnable)}  skipped: {len(skipped)}")
     for s in skipped:
         print(f"  [skip] {s['id']}: {s['reason']}")
@@ -122,9 +162,10 @@ def main() -> None:
 
     s = get_settings()
     gateway = "stub (offline)" if s.no_network else f"{s.inference_mode.value} (live LLM)"
-    report = run_eval(runnable, gateway_model=gateway)
+    report = run_eval(runnable, ladder=ladder, gateway_model=gateway)
     report["skipped"] = skipped
     report["alias_to_doc_id"] = alias_to_id
+    report["retrieval_corpus"] = "closed-book (gold-doc filter)" if use_closed_book else "open-corpus"
     md = render_md(report)
     print("\n" + md)
 

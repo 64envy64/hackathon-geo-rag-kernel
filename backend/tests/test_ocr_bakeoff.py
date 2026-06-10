@@ -111,3 +111,72 @@ def test_hard_gates_and_primary_selection():
     assert eng["cellonly"]["passes_gates"] is True           # P1-2: cell bbox is usable
     assert eng["dead"]["operational"] is False               # operational gate
     assert eng["good"]["mean_cer"] == 0.0
+
+
+def test_figure_route_only_uses_vlm_candidate():
+    pages = [{"id": "p1", "risk_tags": ["figure"], "expected_terms": ["карта"]}]
+    text_ocr = _Fake("tesseract-rus", "карта карта", grans=("block",))
+    vlm = _Fake("gemma3-vlm", "геологическая карта", grans=("block",))
+
+    report = evaluate([text_ocr, vlm], pages,
+                      image_for=lambda p: "fake.png", gold_for=lambda pid: None)
+
+    assert report["engines"]["tesseract-rus"]["passes_gates"] is True
+    assert report["engines"]["gemma3-vlm"]["passes_gates"] is True
+    assert report["routes"]["figure_vlm"]["engine"] == "gemma3-vlm"
+
+
+def test_table_formula_candidate_cannot_win_text_route():
+    pages = [{"id": "p1", "risk_tags": ["table"], "expected_table": True}]
+    table = _Fake("tesseract-table", GOLD, grans=("table",))
+    text = _Fake("tesseract-rus", GOLD + ".", grans=("block",))
+
+    report = evaluate([table, text], pages, image_for=lambda p: "fake.png", gold_for=lambda pid: GOLD)
+
+    assert report["routes"]["text_ocr"]["engine"] == "tesseract-rus"
+
+
+def test_vlm_engines_run_only_on_figure_risk_pages():
+    class CountingFake(_Fake):
+        calls = 0
+
+        def _run_impl(self, image_path: str) -> EngineResult:
+            self.calls += 1
+            return super()._run_impl(image_path)
+
+    pages = [
+        {"id": "text", "risk_tags": ["dense_text"]},
+        {"id": "fig", "risk_tags": ["figure"], "expected_terms": ["карта"]},
+    ]
+    vlm = CountingFake("gemma3-vlm", "карта", grans=("block",))
+
+    report = evaluate([vlm], pages, image_for=lambda p: "fake.png", gold_for=lambda pid: None)
+
+    assert vlm.calls == 1
+    assert len(report["engines"]["gemma3-vlm"]["pages"]) == 1
+    assert report["engines"]["gemma3-vlm"]["pages"][0]["page_id"] == "fig"
+
+
+def test_table_formula_engines_run_only_on_table_formula_pages():
+    class CountingFake(_Fake):
+        calls = 0
+
+        def _run_impl(self, image_path: str) -> EngineResult:
+            self.calls += 1
+            return EngineResult(engine=self.name, available=True, text="| A | B |",
+                                markdown="| A | B |\n|---|---|\n| 1 | 2 |",
+                                tables=[{"cells": 2}],
+                                bboxes=[{"bbox": {"x0": 0, "y0": 0, "x1": 1, "y1": 1},
+                                         "granularity": "table"}])
+
+    pages = [
+        {"id": "text", "risk_tags": ["dense_text"]},
+        {"id": "tab", "risk_tags": ["table", "numeric_table"], "expected_table": True},
+    ]
+    docling = CountingFake("docling", "", grans=("table",))
+
+    report = evaluate([docling], pages, image_for=lambda p: "fake.png", gold_for=lambda pid: None)
+
+    assert docling.calls == 1
+    assert report["engines"]["docling"]["pages"][0]["page_id"] == "tab"
+    assert report["routes"]["table_formula"]["engine"] == "docling"

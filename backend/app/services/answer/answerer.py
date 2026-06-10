@@ -1,21 +1,31 @@
 """Grounded answerer. Deterministic abstention is enforced HERE, not by the LLM. After
 generation, a NUMERIC GATE removes any claim whose number is not backed by a Fact or a cited
 chunk, and abstains if nothing grounded remains. Citations (chunk + fact) always carry a local
-page+bbox — never the model's output."""
+page+bbox — never the model's output.
+
+Prompt contract (real LLM, task='answer'): evidence fragments are numbered [1..N], facts
+first, then chunks. The model returns JSON {answer, claims:[{claim_text, citation_ids:[int]}]}
+where citation_ids are 1-based fragment numbers. Mapping back is defensive: out-of-range /
+non-integer ids are dropped, empty claims are dropped — a real model's output is never
+trusted to be well-formed (the stub's canned object also passes through unchanged)."""
 from __future__ import annotations
 
 from app.schemas.answers import (INSUFFICIENT_EVIDENCE_RU, Answer, Citation, Claim)
 from app.schemas.common import GroundingStatus
-from app.schemas.query import QueryRequest, RetrievalTrace
+from app.schemas.query import QueryMode, QueryRequest, RetrievalTrace
 from app.services.answer.grounding import grounded_numbers, ungrounded_numbers
 from app.services.gateway import ChatRequest, Modality, get_gateway
 from app.settings import get_settings
 from app.store import new_id
 
 GROUNDED_SYSTEM_RU = (
-    "Ты отвечаешь СТРОГО по предоставленному контексту (фрагменты и факты). После каждого факта "
-    "ставь [doc:стр.N]. Числа бери ТОЛЬКО из контекста. Если данных нет — верни ровно: «"
-    + INSUFFICIENT_EVIDENCE_RU + "». Не выдумывай."
+    "Ты — ассистент по геологическим документам. Отвечай ТОЛЬКО по приведённым ниже "
+    "фрагментам; они пронумерованы [1..N], сначала идут ФАКТЫ (точные значения), затем "
+    "текстовые фрагменты. Числа и значения бери ТОЛЬКО из фрагментов — ничего не выдумывай. "
+    "Верни строго JSON вида {\"answer\": \"...\", \"claims\": [{\"claim_text\": \"...\", "
+    "\"citation_ids\": [1]}]}: каждое утверждение сопровождай номерами фрагментов-источников "
+    "в citation_ids. Если фрагментов недостаточно для ответа — верни ровно "
+    "{\"answer\": \"" + INSUFFICIENT_EVIDENCE_RU + "\", \"claims\": []}."
 )
 
 _ANSWER_SCHEMA = {
@@ -24,7 +34,7 @@ _ANSWER_SCHEMA = {
         "answer": {"type": "string"},
         "claims": {"type": "array", "items": {"type": "object", "properties": {
             "claim_text": {"type": "string"},
-            "citation_ids": {"type": "array", "items": {"type": "string"}},
+            "citation_ids": {"type": "array", "items": {"type": "integer"}},
         }, "required": ["claim_text", "citation_ids"]}},
     },
     "required": ["answer", "claims"],
@@ -38,6 +48,52 @@ def _abstain(req: QueryRequest, trace: RetrievalTrace, s, confident: bool = True
                   egress="none", trace=trace if req.include_trace else None)
 
 
+def _fact_value(f) -> str:
+    return " ".join(p for p in [f.raw_value or f.value, f.unit or ""] if p).strip()
+
+
+def _answer_from_facts(req: QueryRequest, trace: RetrievalTrace, s) -> Answer:
+    claims: list[Claim] = []
+    citations: list[Citation] = []
+    for i, f in enumerate(trace.facts, start=1):
+        value = _fact_value(f)
+        subject = f" {f.entity}" if f.entity else ""
+        claim = f"{f.parameter}{subject}: {value}."
+        cid = f"fct_{i}"
+        claims.append(Claim(claim_text=claim, citation_ids=[cid], supported=True))
+        citations.append(Citation(citation_id=cid, doc_id=f.doc_id, page_number=f.page_number,
+                                  quote=f.source_text, bbox=f.bbox,
+                                  bboxes=[f.bbox] if f.bbox else []))
+    answer = " ".join(c.claim_text for c in claims)
+    return Answer(
+        answer_id=new_id("ans"), question=req.question, answer=answer, claims=claims,
+        citations=citations, grounding_status=GroundingStatus.grounded, grounding_score=1.0,
+        confidence=0.95, inference_mode=s.inference_mode.value, egress="none",
+        trace=trace if req.include_trace else None,
+    )
+
+
+def _map_citation_ids(raw_ids, n_facts: int, n_chunks: int) -> list[str]:
+    """Map model-returned 1-based fragment numbers to citation ids. Fragments [1..n_facts]
+    are facts (fct_*), [n_facts+1..n_facts+n_chunks] are chunks (cit_*). Robust to real
+    LLM output: non-integers and out-of-range ids are dropped, duplicates collapsed."""
+    out: list[str] = []
+    for raw in raw_ids or []:
+        try:
+            k = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= k <= n_facts:
+            cid = f"fct_{k}"
+        elif n_facts < k <= n_facts + n_chunks:
+            cid = f"cit_{k - n_facts}"
+        else:
+            continue  # out-of-range -> dropped, never invented
+        if cid not in out:
+            out.append(cid)
+    return out
+
+
 def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
     s = get_settings()
 
@@ -45,26 +101,54 @@ def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
     if not trace.candidates and not trace.facts:
         return _abstain(req, trace, s)
 
-    # ── context: facts FIRST (exact), then chunks ──
-    fact_lines = [f"[{f.doc_id} стр.{f.page_number}] ФАКТ: {f.parameter} {f.entity} = "
-                  f"{f.raw_value} {f.unit or ''}".strip() for f in trace.facts]
-    chunk_lines = [f"[{c.doc_id} стр.{c.page_number}] {c.text or c.text_preview}" for c in trace.candidates]
-    context = "\n".join(fact_lines + chunk_lines)
+    # Exact FACTS are already local, source-backed, and carry bbox. For numeric factoid/table
+    # questions this is both more reliable and much faster than asking a slow local LLM to restate
+    # the same value.
+    if trace.facts and (not trace.candidates or req.mode == QueryMode.fast):
+        return _answer_from_facts(req, trace, s)
+
+    # ── context: numbered fragments, facts FIRST (exact), then chunks ──
+    lines: list[str] = []
+    for f in trace.facts:
+        lines.append(f"[{len(lines) + 1}] ФАКТ [{f.doc_id} стр.{f.page_number}]: "
+                     f"{f.parameter} {f.entity} = {f.raw_value} {f.unit or ''}".strip())
+    for c in trace.candidates:
+        lines.append(f"[{len(lines) + 1}] [{c.doc_id} стр.{c.page_number}] {c.text or c.text_preview}")
+    context = "\n".join(lines)
 
     result, receipt = get_gateway().chat(ChatRequest(
         task="answer",
         messages=[{"role": "system", "content": GROUNDED_SYSTEM_RU},
-                  {"role": "user", "content": f"Контекст:\n{context}\n\nВопрос: {req.question}"}],
+                  {"role": "user", "content": f"Фрагменты:\n{context}\n\nВопрос: {req.question}\n"
+                                              "Ответь на русском, строго в формате JSON."}],
         required_modalities=[Modality.text], require_structured_outputs=True,
         response_schema=_ANSWER_SCHEMA, temperature=0.2,
     ))
-    obj = result.obj or {}
-    answer_text = obj.get("answer", result.text)
-    claims = [Claim(claim_text=c.get("claim_text", ""), citation_ids=c.get("citation_ids", []))
-              for c in obj.get("claims", [])]
+    obj = result.obj if isinstance(result.obj, dict) else {}
+    answer_text = str(obj.get("answer") or result.text or "").strip()
+
+    n_facts, n_chunks = len(trace.facts), len(trace.candidates)
+    claims: list[Claim] = []
+    raw_claims = obj.get("claims", [])
+    for rc in raw_claims if isinstance(raw_claims, list) else []:
+        if not isinstance(rc, dict):
+            continue
+        claim_text = str(rc.get("claim_text") or "").strip()
+        if not claim_text:
+            continue   # drop empty claims (real models emit them)
+        claims.append(Claim(claim_text=claim_text,
+                            citation_ids=_map_citation_ids(rc.get("citation_ids"), n_facts, n_chunks)))
+
+    # The model itself judged the evidence insufficient -> honor the exact abstention copy.
+    if not answer_text or answer_text == INSUFFICIENT_EVIDENCE_RU:
+        return _abstain(req, trace, s, confident=False)
 
     # ── NUMERIC GATE (post-generation) ──
-    grounded = grounded_numbers(trace.facts, [c.text for c in trace.candidates])
+    # figure_caption text is a VLM DESCRIPTION of an image, not page text — a number hallucinated
+    # by the VLM must never legitimize the same number in the answer. Figures stay citable for
+    # descriptive claims but contribute NO numeric evidence.
+    grounded = grounded_numbers(trace.facts, [c.text for c in trace.candidates
+                                              if c.chunk_type != "figure_caption"])
     if ungrounded_numbers(answer_text, grounded):
         kept = [cl for cl in claims if not ungrounded_numbers(cl.claim_text, grounded)]
         rebuilt = " ".join(cl.claim_text for cl in kept).strip()
@@ -78,7 +162,8 @@ def answer_question(req: QueryRequest, trace: RetrievalTrace) -> Answer:
 
     # ── citations: chunk regions + fact regions (all LOCAL page+bbox) ──
     citations = [Citation(citation_id=f"cit_{i+1}", doc_id=c.doc_id, page_number=c.page_number,
-                          chunk_id=c.chunk_id, quote=c.text_preview, bbox=c.bbox, bboxes=c.bboxes)
+                          chunk_id=c.chunk_id, quote=c.text_preview, bbox=c.bbox, bboxes=c.bboxes,
+                          chunk_type=c.chunk_type)
                  for i, c in enumerate(trace.candidates)]
     citations += [Citation(citation_id=f"fct_{i+1}", doc_id=f.doc_id, page_number=f.page_number,
                            quote=f.source_text, bbox=f.bbox, bboxes=[f.bbox] if f.bbox else [])

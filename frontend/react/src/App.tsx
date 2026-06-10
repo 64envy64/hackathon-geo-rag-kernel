@@ -1,139 +1,141 @@
+// Kernel — оболочка приложения: сайдбар (Чат / Документы / Граф) + env-бейдж,
+// общая панель доказательств (страница + bbox) и стек тостов.
+// Все три вью остаются смонтированными (display:none) — история чата, прогресс загрузок
+// и результаты по графу не теряются при переключении.
 import { useEffect, useState } from "react";
-import type { CSSProperties } from "react";
-import type { Answer, Evidence, QueryMode } from "./api";
-import { evidenceFromAnswer, inferenceMode, query } from "./api";
-import { PageBboxViewer } from "./PageBboxViewer";
+import type { EvidenceTarget } from "./api";
+import { healthDependencies, readinessModels } from "./api";
+import { ChatView } from "./ChatView";
+import { DocumentsView } from "./DocumentsView";
+import { EvidencePanel } from "./EvidencePanel";
+import { GraphView } from "./GraphView";
+import { ToastStack, useToasts } from "./Toasts";
 
-const GRADE: Record<string, { cls: string; label: string; color: string }> = {
-  grounded: { cls: "grounded", label: "Grounded", color: "#2ecc71" },
-  partially_grounded: { cls: "partial", label: "Partially grounded", color: "#f1c40f" },
-  insufficient_evidence: { cls: "insufficient", label: "Недостаточно данных", color: "#e74c3c" },
-};
+type View = "chat" | "docs" | "graph";
+
+const NAV: { id: View; label: string; icon: string }[] = [
+  { id: "chat", label: "Чат", icon: "◈" },
+  { id: "docs", label: "Документы", icon: "▤" },
+  { id: "graph", label: "Граф", icon: "◉" },
+];
 
 export function App() {
-  const [q, setQ] = useState("");
-  const [mode, setMode] = useState<QueryMode>("auto");
-  const [busy, setBusy] = useState(false);
-  const [ans, setAns] = useState<Answer | null>(null);
-  const [evidence, setEvidence] = useState<Evidence[]>([]);
-  const [active, setActive] = useState(-1);
-  const [env, setEnv] = useState("");
-
-  useEffect(() => { inferenceMode().then(setEnv); }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "TEXTAREA" || !evidence.length) return;
-      if (e.key === "j") setActive((i) => (i + 1) % evidence.length);
-      if (e.key === "k") setActive((i) => (i - 1 + evidence.length) % evidence.length);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [evidence.length]);
-
-  async function ask() {
-    if (!q.trim()) return;
-    setBusy(true);
-    try {
-      const a = await query(q.trim(), mode);
-      setAns(a);
-      const ev = evidenceFromAnswer(a);
-      setEvidence(ev);
-      setActive(ev.length ? 0 : -1);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const grade = ans ? GRADE[ans.grounding_status] ?? GRADE.partially_grounded : null;
-  const remote = env === "remote";
-  const cur = active >= 0 ? evidence[active] : null;
+  const [view, setView] = useState<View>("chat");
+  const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
+  const { toasts, toast, dismiss } = useToasts();
+  const env = useEnvBadge();
 
   return (
-    <div style={S.app}>
-      <header style={S.header}>
-        <b>Kernel</b>
-        <span style={S.sub}>evidence viewer — answer → citation → exact page region</span>
-        <span style={{ ...S.badge, marginLeft: "auto", color: remote ? "#e74c3c" : "#2ecc71" }}>
-          {remote ? "🔴 REMOTE · данные покидают периметр" : "🟢 LOCAL · zero-egress"}
-        </span>
-      </header>
-      <main style={S.main}>
-        <section style={S.left}>
-          <textarea style={S.textarea} value={q} onChange={(e) => setQ(e.target.value)}
-            placeholder="Вопрос геолога, напр.: какая нефтенасыщенность пласта БС10 в скважине №247?"
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) ask(); }} />
-          <div style={S.row}>
-            <select value={mode} onChange={(e) => setMode(e.target.value as QueryMode)} style={S.input}>
-              <option value="auto">auto</option><option value="accurate">accurate</option><option value="fast">fast</option>
-            </select>
-            <button onClick={ask} disabled={busy} style={S.primary}>{busy ? "…" : "Спросить"}</button>
-          </div>
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="wordmark">
+          Kernel<span className="dot">.</span>
+          <span className="tag">GEO-RAG</span>
+        </div>
+        <nav className="nav">
+          {NAV.map((n) => (
+            <button
+              key={n.id}
+              className={`nav-item ${view === n.id ? "active" : ""}`}
+              onClick={() => setView(n.id)}
+            >
+              <span className="nav-icon">{n.icon}</span>
+              {n.label}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="env-badge" title={env.title}>
+            <span className={`pulse ${env.cls}`} />
+            <span className="model">{env.text}</span>
+          </span>
+        </div>
+      </aside>
 
-          {ans && (
-            <div style={S.answer}>
-              <div style={S.badges}>
-                {grade && <span style={{ ...S.badge, color: grade.color, borderColor: grade.color }}>{grade.label}</span>}
-                <span style={S.badge}>score {ans.grounding_score.toFixed(2)}</span>
-                {ans.egress !== "none" && <span style={S.badge}>egress: {ans.egress}</span>}
-              </div>
-              <div>{ans.answer}</div>
-              {evidence.length ? (
-                <>
-                  <div style={S.muted}>Доказательства (клик → подсветка области):</div>
-                  <div style={S.chips}>
-                    {evidence.map((c, i) => (
-                      <div key={i} title={c.quote} onClick={() => setActive(i)}
-                        style={{ ...S.chip, ...(i === active ? S.chipActive : {}), borderStyle: c.isFact ? "dashed" : "solid" }}>
-                        {c.label}
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div style={S.muted}>Локальных цитат нет (загрузите документ и переспросите).</div>
-              )}
-              <details style={{ marginTop: 10 }}>
-                <summary style={S.muted}>Почему этот ответ? (retrieval trace)</summary>
-                <pre style={S.pre}>{JSON.stringify({
-                  route: ans.trace?.route, retrieved: ans.trace?.retrieved, reranked: ans.trace?.reranked,
-                  reranker_model_id: ans.trace?.reranker_model_id || "(none)",
-                  facts: ans.trace?.facts?.length ?? 0, inference_mode: ans.inference_mode,
-                }, null, 2)}</pre>
-              </details>
-            </div>
-          )}
-        </section>
-        <section style={S.right}>
-          {cur ? (
-            <PageBboxViewer docId={cur.docId} page={cur.page} bbox={cur.bbox} bboxes={cur.bboxes} />
-          ) : (
-            <div style={S.empty}>Кликните по цитате слева, чтобы открыть страницу с подсветкой области.</div>
-          )}
-        </section>
+      <main className="main">
+        <div className={`view ${view === "chat" ? "" : "hidden"}`}>
+          <ChatView toast={toast} openEvidence={setEvidence} />
+        </div>
+        <div className={`view ${view === "docs" ? "" : "hidden"}`}>
+          <DocumentsView toast={toast} />
+        </div>
+        <div className={`view ${view === "graph" ? "" : "hidden"}`}>
+          <GraphView toast={toast} openEvidence={setEvidence} />
+        </div>
       </main>
+
+      <EvidencePanel target={evidence} onClose={() => setEvidence(null)} />
+      <ToastStack toasts={toasts} dismiss={dismiss} />
     </div>
   );
 }
 
-const S: Record<string, CSSProperties> = {
-  app: { background: "#0f1216", color: "#e7ecf2", font: "14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif", minHeight: "100vh" },
-  header: { padding: "10px 16px", borderBottom: "1px solid #2a313c", display: "flex", gap: 12, alignItems: "center" },
-  sub: { color: "#9aa6b2", fontSize: 12 },
-  main: { display: "grid", gridTemplateColumns: "440px 1fr", height: "calc(100vh - 49px)" },
-  left: { borderRight: "1px solid #2a313c", padding: 14, overflow: "auto" },
-  right: { padding: 14, overflow: "auto", background: "#0b0e12" },
-  textarea: { width: "100%", background: "#171c23", color: "#e7ecf2", border: "1px solid #2a313c", borderRadius: 8, padding: 10, minHeight: 54 },
-  row: { display: "flex", gap: 8, alignItems: "center", marginTop: 8 },
-  input: { background: "#171c23", color: "#e7ecf2", border: "1px solid #2a313c", borderRadius: 8, padding: "8px 12px" },
-  primary: { background: "#4ea1ff", color: "#06121f", border: "1px solid #4ea1ff", borderRadius: 8, padding: "8px 12px", fontWeight: 600, cursor: "pointer" },
-  answer: { marginTop: 14, background: "#171c23", border: "1px solid #2a313c", borderRadius: 10, padding: 12 },
-  badges: { display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 8 },
-  badge: { fontSize: 11, padding: "3px 8px", borderRadius: 999, border: "1px solid #2a313c" },
-  chips: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 10 },
-  chip: { fontSize: 12, padding: "4px 9px", borderRadius: 7, background: "#1d2530", border: "1px solid #2a313c", cursor: "pointer" },
-  chipActive: { borderColor: "#4ea1ff", color: "#4ea1ff" },
-  muted: { color: "#9aa6b2", marginTop: 10 },
-  pre: { whiteSpace: "pre-wrap", background: "#0b0e12", border: "1px solid #2a313c", borderRadius: 8, padding: 8, fontSize: 12 },
-  empty: { color: "#9aa6b2", padding: 24 },
+/* ── env badge: 'local · qwen3:4b' ─────────────────────── */
+
+interface EnvBadge { text: string; cls: string; title: string; }
+
+function useEnvBadge(): EnvBadge {
+  const [mode, setMode] = useState<string>("");
+  const [model, setModel] = useState<string>("");
+  const [stub, setStub] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    healthDependencies()
+      .then((d) => { if (alive) setMode(String(d.inference_mode ?? "unknown")); })
+      .catch(() => { if (alive) setMode("offline"); });
+    // /readiness/models is heavier (resolves models, may lazy-load) — fire-and-forget,
+    // shape is being extended in parallel: render whatever keys exist.
+    readinessModels()
+      .then((r) => {
+        if (!alive) return;
+        setModel(pickModelId(r));
+        setStub(hasStubFlag(r));
+      })
+      .catch(() => { /* readiness недоступен — бейдж останется без модели */ });
+    return () => { alive = false; };
+  }, []);
+
+  if (mode === "offline") {
+    return { text: "бэкенд недоступен", cls: "unknown", title: "Не удалось связаться с /health/dependencies" };
+  }
+  const m = mode || "…";
+  const text = model ? `${m} · ${model}` : m;
+  const cls = mode === "local" ? "" : mode === "remote" ? "remote" : "unknown";
+  const title = stub
+    ? "Модели в режиме заглушки (stub) — детерминированный фолбэк, не реальный LLM"
+    : `Инференс: ${m}${model ? `, модель: ${model}` : ""}`;
+  return { text: stub ? `${text} · stub` : text, cls: stub ? "unknown" : cls, title };
+}
+
+// tolerant model-id pick: agent A extends /readiness/models in parallel
+const MODEL_KEYS = [
+  "llm_model_id", "generation_model_id", "gateway_model_id", "chat_model_id",
+  "model_id", "embedding_model_id",
+];
+
+function pickModelId(r: Record<string, unknown>): string {
+  for (const k of MODEL_KEYS) {
+    const v = r[k];
+    if (typeof v === "string" && v && v !== "unknown") return shortenModel(v);
+  }
+  // fall back: any *_model_id string key
+  for (const [k, v] of Object.entries(r)) {
+    if (k.endsWith("_model_id") && typeof v === "string" && v && v !== "unknown") return shortenModel(v);
+  }
+  return "";
+}
+
+function hasStubFlag(r: Record<string, unknown>): boolean {
+  for (const [k, v] of Object.entries(r)) {
+    if (k.includes("stub") && v === true) return true;
+    if (typeof v === "string" && v.toLowerCase().includes("stub")) return true;
+  }
+  return false;
+}
+
+// "BAAI/bge-m3" → "bge-m3"; long ids stay readable in a 224px sidebar
+const shortenModel = (s: string) => {
+  const last = s.split("/").pop() ?? s;
+  return last.length > 24 ? `${last.slice(0, 23)}…` : last;
 };

@@ -10,6 +10,8 @@ export default defineConfig({
     proxy: {
       "/query": "http://localhost:8000",
       "/documents": "http://localhost:8000",
+      "/jobs": "http://localhost:8000",
+      "/graph": "http://localhost:8000",
       "/health": "http://localhost:8000",
       "/readiness": "http://localhost:8000",
     },

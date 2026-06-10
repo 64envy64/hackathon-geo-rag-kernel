@@ -1,5 +1,10 @@
-"""In-memory store for the skeleton (documents, jobs, facts) + local-fs blob storage.
-Swap for Postgres/SQLAlchemy + a Storage Protocol impl behind the same methods later."""
+"""Document/job/facts store + local-fs blob storage, behind one method surface.
+
+Backends (selected by STORE_BACKEND, see app.stores.select_store_backend):
+  memory   — in-process dicts (offline skeleton / tests).
+  postgres — app.stores.pg.PostgresStore (SQLAlchemy 2.0 + psycopg); blobs stay on local fs.
+  auto     — postgres when POSTGRES_DSN is set AND reachable, else memory with a LOUD warning.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -29,8 +34,12 @@ class InMemoryStore:
         self._sha_index: dict[str, str] = {}  # sha256 -> doc_id (dedup)
 
     # documents
-    def find_by_sha(self, sha: str) -> str | None:
-        return self._sha_index.get(sha)
+    def find_by_sha(self, sha: str, tenant_id: str = "default") -> str | None:
+        doc_id = self._sha_index.get(sha)
+        if doc_id is None:
+            return None
+        doc = self.documents.get(doc_id)
+        return doc_id if (doc is None or doc.tenant_id == tenant_id) else None
 
     def save_document(self, doc: Document) -> None:
         self.documents[doc.doc_id] = doc
@@ -59,12 +68,34 @@ class InMemoryStore:
         self.facts.extend(facts)
 
 
-_store: InMemoryStore | None = None
+_store = None  # InMemoryStore | app.stores.pg.PostgresStore
 
 
-def get_store() -> InMemoryStore:
+def get_store():
+    """Global singleton. Selection is fail-closed for STORE_BACKEND=postgres; 'auto' falls
+    back to memory only WITH a logged warning (inside select_store_backend)."""
     global _store
     if _store is None:
         from app.settings import get_settings
-        _store = InMemoryStore(get_settings().resolved_data_dir)
+        from app.stores import select_store_backend
+        s = get_settings()
+        if select_store_backend(s) == "postgres":
+            from app.stores.pg import PostgresStore  # lazy: needs the 'stores' extra
+            _store = PostgresStore(s.postgres_dsn, s.resolved_data_dir)
+        else:
+            _store = InMemoryStore(s.resolved_data_dir)
     return _store
+
+
+def reset_store() -> None:
+    """Drop the singleton (tests). Does NOT dispose shared engines — see close_store()."""
+    global _store
+    _store = None
+
+
+def close_store() -> None:
+    """App shutdown: close backend handles (Postgres pool), then drop the singleton."""
+    global _store
+    if _store is not None and hasattr(_store, "close"):
+        _store.close()
+    _store = None

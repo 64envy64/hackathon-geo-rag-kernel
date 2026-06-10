@@ -16,6 +16,29 @@ preferred_providers:
   deepseek/deepseek-v4-flash: deepinfra   # has structured_outputs; Baidu endpoint does not
 
 endpoints:
+  # ── Local (Ollama on the dev box, zero egress) ───────────────────────────
+  # FIRST in the list on purpose: at equal rank the first-in-list endpoint wins,
+  # so with INFERENCE_MODE=local these small models are the default routes.
+  # Honest sizing note: qwen3:4b / gemma3:4b are what actually fits the 8GB M1
+  # dev machine via Ollama. The vLLM Qwen3-32B entries below stay as the
+  # GPU-box path for the production local profile.
+  - model_id: "qwen3:4b"
+    provider: ollama
+    modalities: [text]
+    structured_outputs: true
+    context_length: 32768
+    zdr: true                 # nothing leaves the machine
+    egress: local
+    role: [answer, extract, judge]
+  - model_id: "gemma3:4b"
+    provider: ollama
+    modalities: [text, image]
+    structured_outputs: true
+    context_length: 131072
+    zdr: true
+    egress: local
+    role: [vlm, caption, ocr_correct]
+
   # ── Remote (OpenRouter open-weight) ──────────────────────────────────────
   - model_id: deepseek/deepseek-v4-flash
     provider: deepinfra

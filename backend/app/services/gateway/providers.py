@@ -6,11 +6,51 @@ StubProvider lets the whole system run with NO keys / NO GPU / NO_NETWORK=true.
 from __future__ import annotations
 
 import json
+import re
 from typing import Protocol
 
 import httpx
 
 from .policy import ChatRequest, EndpointCapability
+
+# Reasoning models (Qwen3 in particular) emit <think>...</think> blocks before the real
+# output. They must be stripped both from user-visible text and before JSON parsing.
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
+_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", re.MULTILINE)
+
+
+def strip_think(text: str) -> str:
+    """Remove <think>...</think> blocks (and a dangling unclosed <think> prefix)."""
+    out = _THINK_RE.sub("", text or "")
+    # unclosed think block (model hit max_tokens mid-thought) -> drop everything after it
+    if "<think>" in out:
+        out = out.split("<think>", 1)[0]
+    return out.strip()
+
+
+def parse_json_defensively(text: str) -> dict | None:
+    """Best-effort JSON object extraction: strip code fences, then fall back to the
+    outermost {...} span. Returns None when nothing parseable is found."""
+    if not text:
+        return None
+    candidate = _FENCE_RE.sub("", text).strip()
+    for attempt in (candidate, _outer_braces(candidate)):
+        if not attempt:
+            continue
+        try:
+            obj = json.loads(attempt)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _outer_braces(text: str) -> str | None:
+    start, end = text.find("{"), text.rfind("}")
+    if start != -1 and end > start:
+        return text[start:end + 1]
+    return None
 
 
 class ChatResult:
@@ -62,25 +102,32 @@ class _OpenAICompatProvider:
         self.api_key = api_key
         self.timeout = timeout
 
-    def chat(self, ep: EndpointCapability, req: ChatRequest) -> ChatResult:
+    def _post(self, payload: dict) -> dict:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        payload: dict = {
+        with httpx.Client(timeout=self.timeout) as client:
+            r = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
+            r.raise_for_status()
+            return r.json()
+
+    def _base_payload(self, ep: EndpointCapability, req: ChatRequest) -> dict:
+        return {
             "model": ep.model_id,
             "messages": req.messages,
             "max_tokens": req.max_tokens,
             "temperature": req.temperature,
         }
+
+    def chat(self, ep: EndpointCapability, req: ChatRequest) -> ChatResult:
+        payload = self._base_payload(ep, req)
         if req.response_schema is not None:
             payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "out", "schema": req.response_schema}}
-        # provider pin for OpenRouter
-        if ep.provider not in ("vllm",):
+        # provider pin for OpenRouter only — local OpenAI-compat servers (vLLM/Ollama)
+        # do not understand the OpenRouter "provider" routing extension.
+        if ep.provider not in ("vllm", "ollama"):
             payload["provider"] = {"order": [ep.provider], "allow_fallbacks": False}
-        with httpx.Client(timeout=self.timeout) as client:
-            r = client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
-            r.raise_for_status()
-            data = r.json()
+        data = self._post(payload)
         text = data["choices"][0]["message"]["content"]
         usage = data.get("usage", {})
         obj = None
@@ -103,3 +150,74 @@ class OpenRouterProvider(_OpenAICompatProvider):
 
 class VLLMProvider(_OpenAICompatProvider):
     name = "vllm"
+
+
+class OllamaProvider(_OpenAICompatProvider):
+    """Local Ollama (OpenAI-compatible /v1). No API key required, zero egress.
+
+    Differences from a plain OpenAI-compat endpoint:
+      * Qwen3 emits <think>...</think> reasoning blocks — stripped from the returned
+        text and before any JSON parsing.
+      * Structured outputs: try response_format=json_schema first (recent Ollama
+        supports it); when the parsed object is missing/invalid, retry ONCE with the
+        JSON schema embedded in the system prompt + response_format=json_object,
+        parsing defensively (code fences, outer braces).
+    """
+
+    name = "ollama"
+
+    # Qwen3's reasoning tokens count toward max_tokens (live finding: 512 tokens of
+    # thinking -> finish_reason=length with EMPTY content). Floor the budget so the
+    # visible answer survives the reasoning phase.
+    MIN_MAX_TOKENS = 2048
+
+    def __init__(self, base_url: str, api_key: str = "", timeout: float = 120.0):
+        # no key needed for local Ollama; longer timeout: small models on CPU are slow
+        super().__init__(base_url, api_key, timeout)
+
+    def _base_payload(self, ep: EndpointCapability, req: ChatRequest) -> dict:
+        payload = super()._base_payload(ep, req)
+        payload["max_tokens"] = max(req.max_tokens, self.MIN_MAX_TOKENS)
+        return payload
+
+    def chat(self, ep: EndpointCapability, req: ChatRequest) -> ChatResult:
+        payload = self._base_payload(ep, req)
+        if req.response_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "out", "schema": req.response_schema},
+            }
+        data = self._post(payload)
+        text = strip_think(data["choices"][0]["message"]["content"])
+        usage = data.get("usage", {})
+        obj = parse_json_defensively(text) if req.response_schema is not None else None
+
+        if req.response_schema is not None and obj is None:
+            # retry ONCE: schema in the system prompt + json_object mode
+            schema_msg = {
+                "role": "system",
+                "content": (
+                    "Ответь СТРОГО одним JSON-объектом по этой JSON-схеме, без пояснений "
+                    "и без markdown:\n" + json.dumps(req.response_schema, ensure_ascii=False)
+                ),
+            }
+            retry_payload = self._base_payload(ep, req)
+            retry_payload["messages"] = [schema_msg, *req.messages]
+            retry_payload["response_format"] = {"type": "json_object"}
+            data2 = self._post(retry_payload)
+            text2 = strip_think(data2["choices"][0]["message"]["content"])
+            obj2 = parse_json_defensively(text2)
+            if obj2 is not None:
+                text, obj = text2, obj2
+                usage2 = data2.get("usage", {})
+                usage = {
+                    "prompt_tokens": usage.get("prompt_tokens", 0) + usage2.get("prompt_tokens", 0),
+                    "completion_tokens": usage.get("completion_tokens", 0) + usage2.get("completion_tokens", 0),
+                }
+
+        return ChatResult(
+            text, obj,
+            in_tokens=usage.get("prompt_tokens", 0),
+            out_tokens=usage.get("completion_tokens", 0),
+            quantization="unknown",  # Ollama's OpenAI-compat API does not report quantization
+        )

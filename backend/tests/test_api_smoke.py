@@ -47,4 +47,21 @@ def test_query_abstains_without_evidence():
 
 def test_router_classifies_table_question():
     r = client.post("/query/retrieve", json={"question": "Каково содержание метана по таблице?"})
-    assert r.json()["route"] == "table"
+    body = r.json()
+    assert body["route"] == "table"
+    assert body["query_plan"]["use_table_lookup"] is True
+    assert body["query_plan"]["use_facts"] is True
+
+
+def test_router_does_not_match_ris_inside_porisosity():
+    from app.services.retrieval.router import classify
+
+    assert classify("Какая эффективная пористость в скважине 601?") == "table"
+
+
+def test_query_request_accepts_top_level_doc_ids_shortcut():
+    from app.schemas.query import QueryRequest
+
+    req = QueryRequest.model_validate({"question": "q", "doc_ids": ["doc_1"]})
+
+    assert req.filters.doc_ids == ["doc_1"]

@@ -12,7 +12,7 @@ from app.services.retrieval.retriever import retrieve
 router = APIRouter(prefix="/query", tags=["query"])
 
 
-@router.post("/retrieve", response_model=RetrievalTrace)
+@router.post("/retrieve", response_model=RetrievalTrace, dependencies=[Depends(require_api_key)])
 def query_retrieve(req: QueryRequest) -> RetrievalTrace:
     return retrieve(req)
 

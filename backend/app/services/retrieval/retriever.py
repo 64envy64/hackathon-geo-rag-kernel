@@ -15,11 +15,11 @@ from app.services.facts.lookup import facts_for_query
 from app.services.facts.store import get_facts_store
 from app.services.indexing.embedder import get_embedder
 from app.services.indexing.index import get_index
-from app.services.rerank import get_reranker
+from app.services.rerank import StubReranker, get_reranker
 from app.settings import get_settings
 
 from .graph_retriever import graph_for_query
-from .router import classify
+from .router import plan_query
 
 MAX_RERANK_CANDIDATES = 20
 
@@ -57,7 +57,8 @@ def _candidate_cap() -> int:
 
 def retrieve(req: QueryRequest, config: RetrievalConfig | None = None) -> RetrievalTrace:
     config = config or RetrievalConfig()
-    route = classify(req.question)
+    plan = plan_query(req.question, req.mode)
+    route = plan.route
     cap = _candidate_cap()
     use_reranker = config.use_rerank if config.use_rerank is not None else _rerank_enabled(req)
     search_k = cap if use_reranker else req.top_k
@@ -77,14 +78,23 @@ def retrieve(req: QueryRequest, config: RetrievalConfig | None = None) -> Retrie
             text=h.text, text_preview=h.text[:240],
             bbox=_pick_bbox(qtokens, h.bbox_refs),
             bboxes=[r.bbox for r in h.bbox_refs],
-            section_path=h.section_path, source=h.source,
+            section_path=h.section_path, source=h.source, chunk_type=h.chunk_type,
         ))
     reranked = 0
     reranker_model_id = ""
     rerank_candidate_cap = 0
     if use_reranker and candidates:
         reranker = get_reranker()
-        candidates = reranker.rerank(req.question, candidates[:cap])
+        try:
+            candidates = reranker.rerank(req.question, candidates[:cap])
+        except Exception as exc:  # noqa: BLE001
+            if get_settings().reranker_mode != "auto":
+                raise
+            from app.logging_config import get_logger
+            get_logger("retriever").warning("reranker_runtime_fallback_stub",
+                                            model_id=reranker.model_id, error=str(exc))
+            reranker = StubReranker()
+            candidates = reranker.rerank(req.question, candidates[:cap])
         reranked = len(candidates)
         reranker_model_id = reranker.model_id
         rerank_candidate_cap = cap
@@ -118,5 +128,8 @@ def retrieve(req: QueryRequest, config: RetrievalConfig | None = None) -> Retrie
     return RetrievalTrace(
         route=route, retrieved=len(hits), reranked=reranked,
         reranker_model_id=reranker_model_id, rerank_candidate_cap=rerank_candidate_cap,
+        # advisory: the planner's reasoning surfaced for audit/UI; EXECUTION today follows
+        # RetrievalConfig + QueryMode (route is used; the use_* flags are not yet wired).
         candidates=candidates, facts=facts, subgraph=subgraph,
+        query_plan={**plan.model_dump(), "executed": False, "note": "advisory-only (flags not wired)"},
     )

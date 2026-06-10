@@ -30,10 +30,12 @@ services:
       dockerfile: backend/Dockerfile
     profiles: *infra-profiles
     env_file: .env
-    depends_on: [redis, qdrant, neo4j]
+    depends_on: [postgres, redis, qdrant, neo4j]
     volumes:
       - ./data:/app/data
-    command: python -m app.workers.run   # Dramatiq actors (wired with `stores` extra)
+    # Boots a real Dramatiq worker (`dramatiq app.workers.tasks --processes 1 --threads 1`)
+    # when REDIS_URL is reachable; logs a warning and idles otherwise (no crash-loop).
+    command: python -m app.workers.run
 
   postgres:
     image: postgres:16-alpine
@@ -61,6 +63,9 @@ services:
     profiles: *infra-profiles
     environment:
       NEO4J_AUTH: neo4j/kernelpass
+      # 8GB dev box: cap JVM heap + pagecache so neo4j coexists with the models/qdrant
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
     volumes: ["./volumes/neo4j:/data"]
     ports: ["7474:7474", "7687:7687"]
 

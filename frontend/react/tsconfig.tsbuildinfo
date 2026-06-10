@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/pagebboxviewer.tsx","./src/api.ts","./src/main.tsx"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/chatview.tsx","./src/documentsview.tsx","./src/evidencepanel.tsx","./src/graphview.tsx","./src/pagebboxviewer.tsx","./src/toasts.tsx","./src/api.ts","./src/main.tsx","./src/ui.tsx"],"version":"5.9.3"}

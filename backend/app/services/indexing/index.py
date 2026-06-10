@@ -12,7 +12,10 @@ from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
+from app.logging_config import get_logger
 from app.schemas.chunks import BBoxRef, Chunk
+
+log = get_logger("index")
 
 RRF_K = 60
 
@@ -32,6 +35,7 @@ class SearchHit(BaseModel):
     bbox_refs: list[BBoxRef] = Field(default_factory=list)
     score: float = 0.0
     source: str = "hybrid"
+    chunk_type: str = "text"   # text|table|figure_caption|formula|mixed — gates the numeric gate
 
 
 @runtime_checkable
@@ -64,7 +68,7 @@ def _rrf(rank_lists: list[list[str]], k: int = RRF_K) -> dict[str, float]:
 def _hit_from_chunk(chunk: Chunk, score: float) -> SearchHit:
     return SearchHit(chunk_id=chunk.chunk_id, doc_id=chunk.doc_id, page_number=chunk.page_start,
                      text=chunk.text, section_path=chunk.section_path, bbox_refs=chunk.bbox_refs,
-                     score=round(score, 5), source="hybrid")
+                     score=round(score, 5), source="hybrid", chunk_type=chunk.chunk_type)
 
 
 class _Item:
@@ -132,17 +136,35 @@ class QdrantHybridIndex:  # pragma: no cover - needs qdrant-client + a running Q
         self.c = QdrantClient(location=location) if location else QdrantClient(url=url)
         self.collection = collection
         self.dense_dim = dense_dim
-        if not self.c.collection_exists(collection):
+
+        def _create() -> None:
             self.c.create_collection(
                 collection,
                 vectors_config={"dense": VectorParams(size=dense_dim, distance=Distance.COSINE)},
                 sparse_vectors_config={"lexical": SparseVectorParams(modifier=Modifier.NONE)},
             )
+
+        if not self.c.collection_exists(collection):
+            _create()
         else:
+            # Embedder-dim consistency guard: a stale collection (e.g. stub dim=64 vs BGE-M3
+            # dim=1024) is recreated WITH a warning ONLY if it holds no points; otherwise
+            # fail with an actionable message — never silently drop indexed data.
             existing = self.c.get_collection(collection).config.params.vectors["dense"].size
             if existing != dense_dim:
-                raise ValueError(f"Qdrant collection '{collection}' dense dim {existing} != embedder "
-                                 f"dim {dense_dim} — recreate the collection or fix EMBEDDER_MODE.")
+                n_points = self.c.count(collection).count
+                if n_points == 0:
+                    log.warning("qdrant_collection_recreated", collection=collection,
+                                old_dim=existing, new_dim=dense_dim,
+                                reason="empty collection with stale dense dim")
+                    self.c.delete_collection(collection)
+                    _create()
+                else:
+                    raise ValueError(
+                        f"Qdrant collection '{collection}' dense dim {existing} != embedder dim "
+                        f"{dense_dim} and it holds {n_points} points — refusing to recreate. "
+                        "Fix EMBEDDER_MODE to the model that built it, or delete/re-ingest the "
+                        "collection explicitly.")
 
     def upsert(self, chunks, denses, sparses) -> int:
         from qdrant_client.models import PointStruct, SparseVector
@@ -191,7 +213,8 @@ class QdrantHybridIndex:  # pragma: no cover - needs qdrant-client + a running Q
                                   page_number=pl.get("page_start", 0), text=pl.get("text", ""),
                                   section_path=pl.get("section_path", []),
                                   bbox_refs=[BBoxRef(**r) for r in pl.get("bbox_refs", [])],
-                                  score=p.score, source="hybrid"))
+                                  score=p.score, source="hybrid",
+                                  chunk_type=pl.get("chunk_type", "text")))
         return hits
 
     def deactivate_document_except(self, doc_id, keep_generation) -> int:
@@ -210,21 +233,39 @@ class QdrantHybridIndex:  # pragma: no cover - needs qdrant-client + a running Q
             must.append(FieldCondition(key="is_child", match=MatchValue(value=True)))
         return self.c.count(self.collection, count_filter=Filter(must=must) if must else None).count
 
+    def close(self) -> None:
+        self.c.close()
+
 
 _index: IndexProtocol | None = None
 
 
 def get_index() -> IndexProtocol:
     """Backend selected by settings.index_backend. qdrant is fail-closed: if requested but the
-    client/server is unavailable, it raises rather than silently using in-memory."""
+    client/server is unavailable, it raises an ACTIONABLE error rather than silently using
+    in-memory."""
     global _index
     if _index is None:
         from app.settings import get_settings
         s = get_settings()
         if s.index_backend == "qdrant":
+            url = s.qdrant_url or "http://localhost:6333"
+            try:
+                from qdrant_client import QdrantClient  # noqa: F401 — presence check
+            except ImportError as exc:
+                raise RuntimeError(
+                    "INDEX_BACKEND=qdrant requires the 'stores' extra "
+                    "(uv sync --extra stores), or set INDEX_BACKEND=memory.") from exc
             from .embedder import get_embedder
-            _index = QdrantHybridIndex(url=s.qdrant_url or "http://localhost:6333",
-                                       dense_dim=get_embedder().dim)   # dim MUST match active embedder
+            try:
+                _index = QdrantHybridIndex(url=url, dense_dim=get_embedder().dim)
+            except ValueError:
+                raise   # dim-mismatch guard already carries an actionable message
+            except Exception as exc:
+                raise RuntimeError(
+                    f"INDEX_BACKEND=qdrant but Qdrant at {url} is unavailable: {exc}. Start it "
+                    "(docker compose --profile remote up -d qdrant) or set INDEX_BACKEND=memory."
+                ) from exc
         else:
             _index = InMemoryHybridIndex()
     return _index
@@ -232,4 +273,12 @@ def get_index() -> IndexProtocol:
 
 def reset_index() -> None:
     global _index
+    _index = None
+
+
+def close_index() -> None:
+    """App shutdown: close backend clients (Qdrant), then drop the singleton."""
+    global _index
+    if _index is not None and hasattr(_index, "close"):
+        _index.close()
     _index = None

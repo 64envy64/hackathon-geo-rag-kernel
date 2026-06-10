@@ -3,9 +3,14 @@
 #   value = engine name (e.g. "paddleocr-vl", "mineru2.5", "deepseek-ocr-2", "tesseract-rus")
 #         | "auto"  -> first operational engine on this machine
 #         | null    -> route disabled (skip)
-# Default below = text-only baseline (Tesseract via auto), table/figure routes off until a real
-# bake-off + GPU engines pick them. The pipeline merges whatever routes produce output.
+# Current bake-off decision (reports/ocr_bakeoff_*.md):
+#   text_ocr      -> tesseract-rus  (CPU baseline; lowest mean CER on gold pages)
+#   table_formula -> tesseract-table (Tesseract word-box table structure; gated by table hints)
+#   figure_vlm    -> gemma3-vlm     (local Ollama VLM; pipeline gates it to likely figure pages)
+# Note: figure_vlm is SLOW on CPU (~80s/figure page). For fast/deterministic eval or demo
+# reingest, set figure_vlm: null (text+table only) — see DEMO.md.
+# The pipeline merges whatever routes produce output.
 
-text_ocr: auto
-table_formula: null
-figure_vlm: null
+text_ocr: tesseract-rus
+table_formula: tesseract-table
+figure_vlm: gemma3-vlm

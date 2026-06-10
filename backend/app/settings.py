@@ -30,12 +30,21 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     deepseek_api_key: str = ""
     vllm_base_url: str = "http://vllm:8000/v1"
+    # Local Ollama endpoint (OpenAI-compatible; M1/CPU dev box zero-egress path).
+    ollama_base_url: str = "http://localhost:11434/v1"
+    ollama_timeout_s: float = 300.0
 
     # ── policy ──
     model_policy_path: str = "model_policy.yaml"
 
     # ── storage / infra ──
     storage_uri: str = "file:///data"
+    # auto = postgres when POSTGRES_DSN is set AND reachable (2s probe), else memory with a
+    # loud warning. postgres = strict/fail-closed. memory = explicit offline.
+    store_backend: str = "auto"   # auto | memory | postgres
+    # auto = dramatiq when REDIS_URL is set AND reachable (1s ping), else memory with a
+    # loud warning. dramatiq = strict/fail-closed. memory = inline daemon-thread queue.
+    queue_backend: str = "auto"   # auto | memory | dramatiq
     postgres_dsn: str = ""
     redis_url: str = ""
     qdrant_url: str = ""
@@ -48,6 +57,8 @@ class Settings(BaseSettings):
     reranker_mode: str = "auto"  # auto | stub | bge-reranker-v2-m3 (strict mode fail-closed)
     rerank_candidate_cap: int = 20  # cross-encoder cap; plan requires rerank <=20 candidates
     graph_backend: str = "memory"   # memory | neo4j
+    graph_extraction_mode: str = "rule"  # rule | hybrid | llm (LLM adds structured NER/RE; rule fallback)
+    graph_llm_max_blocks: int = 6        # cap slow local LLM extraction during ingest
     index_backend: str = "memory"  # memory | qdrant
     ocr_routes_path: str = "data/ocr_routes.yaml"
 

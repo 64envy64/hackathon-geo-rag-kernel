@@ -219,3 +219,25 @@ def test_facts_become_citations_with_bbox():
     ans = answer_question(QueryRequest(question="Какая нефтенасыщенность пласта БС10?"), trace)
     fact_cites = [c for c in ans.citations if c.citation_id.startswith("fct_")]
     assert fact_cites and fact_cites[0].bbox is not None and fact_cites[0].page_number == 53
+
+
+def test_fact_answer_fast_path_does_not_call_gateway(monkeypatch):
+    import app.services.answer.answerer as A
+
+    def fail_gateway():
+        raise AssertionError("gateway should not be called when exact facts are available")
+
+    monkeypatch.setattr(A, "get_gateway", fail_gateway)
+    fact = Fact(fact_id="f", parameter="пористость", value="18", raw_value="18",
+                unit="проц", doc_id="docF", page_number=53,
+                bbox=BBox(x0=1, y0=2, x1=3, y1=4),
+                source_text="Пористость коллектора 18 процентов.")
+    trace = RetrievalTrace(route="table", facts=[fact], candidates=[])
+
+    ans = answer_question(QueryRequest(question="Какая пористость?", include_trace=True), trace)
+
+    assert ans.grounding_status.value == "grounded"
+    assert "пористость" in ans.answer and "18" in ans.answer
+    assert ans.egress == "none"
+    assert ans.citations[0].bbox is not None
+    assert ans.claims[0].citation_ids == ["fct_1"]

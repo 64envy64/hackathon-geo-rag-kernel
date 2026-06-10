@@ -19,7 +19,7 @@ from app.settings import Settings, get_settings
 
 from .audit import AuditSink, RouteReceipt, get_audit_sink
 from .policy import ChatRequest, EndpointCapability, ProviderPolicy
-from .providers import ChatResult, OpenRouterProvider, StubProvider, VLLMProvider
+from .providers import ChatResult, OllamaProvider, OpenRouterProvider, StubProvider, VLLMProvider
 
 log = get_logger("gateway")
 
@@ -72,16 +72,24 @@ class ModelGateway:
 
     # ── dispatch ───────────────────────────────────────────────────────────
     def _provider_for(self, ep: EndpointCapability):
-        use_stub = self.s.no_network
+        use_stub = self.s.no_network   # NO_NETWORK forces stub for EVERY provider, ollama included
         if ep.egress == "remote":
             if not self.s.openrouter_api_key:
                 use_stub = True  # no creds -> safe stub
             provider = OpenRouterProvider(self.s.openrouter_base_url, self.s.openrouter_api_key)
+        elif ep.provider == "ollama":
+            # local Ollama needs NO api key — the missing-credentials stub fallback
+            # above must never trigger here (only NO_NETWORK stubs it).
+            provider = OllamaProvider(self.s.ollama_base_url, timeout=self.s.ollama_timeout_s)
         else:
             provider = VLLMProvider(self.s.vllm_base_url)
         if use_stub:
             return StubProvider(), True
         return provider, False
+
+    def route_is_stub(self, ep: EndpointCapability) -> bool:
+        """Would this endpoint be served by the StubProvider? (no provider call made)"""
+        return self._provider_for(ep)[1]
 
     def chat(self, req: ChatRequest) -> tuple[ChatResult, RouteReceipt]:
         ep = self.select(req)               # raises PolicyError if nothing qualifies
@@ -130,3 +138,9 @@ def get_gateway() -> ModelGateway:
         s = get_settings()
         _gateway = ModelGateway(s, ProviderPolicy.load(s.resolved_model_policy_path), get_audit_sink())
     return _gateway
+
+
+def reset_gateway() -> None:
+    """Drop the singleton (test isolation: settings may have been reset between tests)."""
+    global _gateway
+    _gateway = None

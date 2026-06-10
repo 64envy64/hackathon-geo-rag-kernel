@@ -9,13 +9,16 @@ from fastapi.responses import FileResponse
 from app.core.security import require_api_key
 from app.schemas.documents import Document, DocStatus, UploadResponse
 from app.schemas.jobs import Job, JobStage
-from app.services.ingest import render
 from app.services.ingest.pipeline import run_ingestion
+from app.services.ingest.sources import detect_format, get_source
 from app.settings import get_settings
 from app.store import get_store, new_id, sha256_bytes
 from app.workers.job_queue import get_job_queue
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+
+_UNSUPPORTED_RU = ("Неподдерживаемый формат файла. Допустимые форматы: PDF, DOCX, "
+                   "изображения (PNG/JPG/JPEG/TIFF/BMP/WebP), DjVu.")
 
 
 @router.post("", response_model=UploadResponse, dependencies=[Depends(require_api_key)])
@@ -24,26 +27,46 @@ async def upload_document(file: UploadFile = File(...)) -> UploadResponse:
     data = await file.read()
     sha = sha256_bytes(data)
 
+    mime = file.content_type or mimetypes.guess_type(file.filename or "")[0]
+    fmt = detect_format(file.filename, mime, data[:16])   # extension+mime+magic allow-list
+    if fmt is None:
+        raise HTTPException(status_code=415, detail=_UNSUPPORTED_RU)
+
     existing = store.find_by_sha(sha)
     if existing:
         doc = store.get_document(existing)
         assert doc is not None
-        return UploadResponse(doc_id=doc.doc_id, job_id="dedup", status=doc.status, deduplicated=True)
-
-    doc_id = new_id("doc")
+        # dedup ONLY for a genuinely indexed doc; failed/stuck docs RE-ingest under the same
+        # doc_id (otherwise one transient engine failure poisons this file's sha forever).
+        if doc.status in (DocStatus.indexed, DocStatus.processing):
+            return UploadResponse(doc_id=doc.doc_id, job_id="dedup", status=doc.status, deduplicated=True)
+        doc_id = existing
+    else:
+        doc_id = new_id("doc")
     uri = store.save_blob(doc_id, file.filename or "upload.bin", data)
-    pdf_path = uri.replace("file://", "")
+    blob_path = uri.replace("file://", "")
+    # page_count is cheap only for pdf/image; djvu (conversion) and docx (no fixed pagination)
+    # report 0 here and are filled in by the ingestion job.
+    page_count = get_source(fmt).page_count(blob_path) if fmt in ("pdf", "image") else 0
     doc = Document(
         doc_id=doc_id,
         filename=file.filename or "upload.bin",
         storage_uri=uri,
-        mime_type=file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream",
+        mime_type=mime or "application/octet-stream",
         file_size_bytes=len(data),
         sha256=sha,
-        page_count=render.page_count(pdf_path),
+        page_count=page_count,
         status=DocStatus.processing,
     )
-    store.save_document(doc)
+    try:
+        store.save_document(doc)
+    except RuntimeError:
+        # concurrent upload of identical bytes won the (tenant, sha) insert race — return the
+        # existing doc instead of 500-ing on a phantom doc_id (audit #10).
+        winner = store.find_by_sha(sha) or doc_id
+        won = store.get_document(winner)
+        return UploadResponse(doc_id=winner, job_id="dedup",
+                              status=won.status if won else DocStatus.processing, deduplicated=True)
 
     job = Job(job_id=new_id("job"), doc_id=doc_id, stage=JobStage.queued)
     store.save_job(job)
@@ -52,7 +75,9 @@ async def upload_document(file: UploadFile = File(...)) -> UploadResponse:
     payload = {
         "job_id": job.job_id,
         "doc_id": doc_id,
-        "pdf_path": pdf_path,
+        "pdf_path": blob_path,          # key kept broker-stable; holds ANY supported format
+        "format": fmt,
+        "mime_type": doc.mime_type,
         "out_dir": str(store.data_dir / "rendered" / doc_id),
         "fast": get_settings().fast_ingestion_mode,
     }

@@ -11,9 +11,12 @@ from __future__ import annotations
 import json
 from typing import Protocol, runtime_checkable
 
+from app.logging_config import get_logger
 from app.schemas.common import SourceRef
 from app.schemas.entities import Entity
 from app.schemas.relations import ALLOWED_PREDICATES, Relation
+
+log = get_logger("graph")
 
 
 class GraphIntegrityError(ValueError):
@@ -169,9 +172,43 @@ class InMemoryGraphStore:
 class Neo4jGraphStore:  # pragma: no cover - needs neo4j driver + a running server (verify live)
     name = "neo4j-graph"
 
+    # MERGE keys must be unique or re-ingest silently duplicates nodes/edges.
+    _CONSTRAINTS = (
+        "CREATE CONSTRAINT entity_id_unique IF NOT EXISTS "
+        "FOR (n:Entity) REQUIRE n.entity_id IS UNIQUE",
+        # relationship property uniqueness needs Neo4j >= 5.7 — warn-and-continue if older
+        "CREATE CONSTRAINT relation_id_unique IF NOT EXISTS "
+        "FOR ()-[r:REL]-() REQUIRE r.relation_id IS UNIQUE",
+    )
+
     def __init__(self, uri: str, auth: tuple[str, str]):
-        from neo4j import GraphDatabase  # type: ignore
+        try:
+            from neo4j import GraphDatabase  # type: ignore
+        except ImportError as exc:
+            raise RuntimeError(
+                "GRAPH_BACKEND=neo4j requires the 'stores' extra (uv sync --extra stores), "
+                "or set GRAPH_BACKEND=memory.") from exc
         self._driver = GraphDatabase.driver(uri, auth=auth)
+        try:
+            self._driver.verify_connectivity()
+        except Exception as exc:
+            self._driver.close()
+            raise RuntimeError(
+                f"GRAPH_BACKEND=neo4j but Neo4j at {uri} is unavailable: {exc}. Start it "
+                "(docker compose --profile remote up -d neo4j) or set GRAPH_BACKEND=memory."
+            ) from exc
+        self._ensure_constraints()
+
+    def _ensure_constraints(self) -> None:
+        with self._driver.session() as s:
+            for stmt in self._CONSTRAINTS:
+                try:
+                    s.run(stmt).consume()
+                except Exception as exc:  # noqa: BLE001 — old servers lack rel-constraints
+                    log.warning("neo4j_constraint_skipped", statement=stmt, error=str(exc))
+
+    def close(self) -> None:
+        self._driver.close()
 
     def upsert_entities(self, entities: list[Entity]) -> int:
         with self._driver.session() as s:
@@ -299,4 +336,12 @@ def get_graph_store() -> GraphStoreProtocol:
 
 def reset_graph_store() -> None:
     global _store
+    _store = None
+
+
+def close_graph_store() -> None:
+    """App shutdown: close backend drivers (Neo4j), then drop the singleton."""
+    global _store
+    if _store is not None and hasattr(_store, "close"):
+        _store.close()
     _store = None

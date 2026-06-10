@@ -21,6 +21,12 @@ from . import metrics as M
 ImageFor = Callable[[dict], str | None]
 GoldFor = Callable[[str], str | None]
 
+FIGURE_VLM_ENGINES = {"gemma3-vlm"}
+TABLE_FORMULA_ENGINES = {"tesseract-table", "docling", "paddleocr-vl", "mineru2.5", "deepseek-ocr-2"}
+TEXT_OCR_EXCLUDED_ENGINES = FIGURE_VLM_ENGINES | {"tesseract-table", "paddleocr-vl", "mineru2.5",
+                                                  "deepseek-ocr-2"}
+TABLE_FORMULA_TAGS = {"table", "formula", "numeric_table", "merged_cells"}
+
 
 def evaluate(engines: list[BaseEngine], pages: list[dict],
              image_for: ImageFor, gold_for: GoldFor) -> dict:
@@ -39,6 +45,11 @@ def evaluate(engines: list[BaseEngine], pages: list[dict],
         }
         if ok:
             for page in pages:
+                tags = set(page.get("risk_tags", []))
+                if eng.name in FIGURE_VLM_ENGINES and "figure" not in set(page.get("risk_tags", [])):
+                    continue
+                if eng.name in TABLE_FORMULA_ENGINES and not (tags & TABLE_FORMULA_TAGS):
+                    continue
                 img = image_for(page)
                 if not img:
                     continue
@@ -117,7 +128,8 @@ def evaluate(engines: list[BaseEngine], pages: list[dict],
     routes: dict[str, dict] = {}
 
     # text_ocr — general text, decided by CER (needs human gold).
-    eng, why = _rank_by_cer(gate_passers)
+    text_candidates = [s for s in gate_passers if s["engine"] not in TEXT_OCR_EXCLUDED_ENGINES]
+    eng, why = _rank_by_cer(text_candidates)
     routes["text_ocr"] = {"engine": eng, "reason": why}
 
     # table_formula — MUST demonstrate table/formula structure (gold-free signal).
@@ -134,16 +146,17 @@ def evaluate(engines: list[BaseEngine], pages: list[dict],
                                    "reason": "no gate-passing engine demonstrated table/formula structure (score>0) — "
                                              "a text-only engine like Tesseract must NOT win this route"}
 
-    # figure_vlm — caption/label fidelity here; TRUE figure description is the VLM role (separate).
-    fc = [s for s in gate_passers if s["term_match_rate"] is not None]
+    # figure_vlm — must be a VLM-capable engine. Text OCR engines can win `text_ocr`, but
+    # must not be promoted into the figure-description route just because captions matched.
+    fc = [s for s in gate_passers if s["engine"] in FIGURE_VLM_ENGINES]
     if fc:
         fc.sort(key=lambda s: (-(s["term_match_rate"] or 0), s["mean_latency_ms"] or 1e9))
         routes["figure_vlm"] = {"engine": fc[0]["engine"],
-                                "reason": f"best caption/label term-match ({fc[0]['term_match_rate']}); NOTE the true "
-                                          "figure-description role is a VLM (Qwen-VL), decided separately"}
+                                "reason": f"best VLM figure-description candidate "
+                                          f"(term-match={fc[0]['term_match_rate']}) among gate-passers"}
     else:
         routes["figure_vlm"] = {"engine": None,
-                                "reason": "figure/VLM role decided separately (Qwen-VL); OCR bake-off has no figure signal"}
+                                "reason": "no gate-passing VLM engine available for figure descriptions"}
 
     return {"routes": routes, "primary_text_ocr": routes["text_ocr"]["engine"], "engines": per_engine}
 

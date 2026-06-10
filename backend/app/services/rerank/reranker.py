@@ -98,6 +98,28 @@ class BGEReranker:  # pragma: no cover - requires FlagEmbedding + model weights
         return sorted(ranked, key=lambda c: (-c.score, c.chunk_id))
 
 
+class AutoFallbackReranker:
+    """Auto mode wrapper: start with a real reranker, but if the provider/model fails at
+    inference time (not just at load time), switch to the deterministic stub for the rest
+    of the process. Strict mode still uses BGEReranker directly and fails closed."""
+
+    def __init__(self, primary: RerankerProtocol):
+        self._impl = primary
+
+    @property
+    def model_id(self) -> str:
+        return self._impl.model_id
+
+    def rerank(self, question: str, candidates: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        try:
+            return self._impl.rerank(question, candidates)
+        except Exception as exc:  # noqa: BLE001
+            get_logger("reranker").warning("bge_reranker_runtime_fallback_stub",
+                                           model_id=self._impl.model_id, error=str(exc))
+            self._impl = StubReranker()
+            return self._impl.rerank(question, candidates)
+
+
 _reranker: RerankerProtocol | None = None
 
 
@@ -118,7 +140,7 @@ def get_reranker() -> RerankerProtocol:
             _reranker = BGEReranker()
         elif mode == "auto":
             try:
-                _reranker = BGEReranker()
+                _reranker = AutoFallbackReranker(BGEReranker())
             except Exception as exc:  # noqa: BLE001
                 get_logger("reranker").warning("bge_reranker_unavailable_fallback_stub",
                                                error=str(exc))

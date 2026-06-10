@@ -52,7 +52,21 @@ _sink: AuditSink | None = None
 
 
 def get_audit_sink() -> AuditSink:
+    """Postgres-backed `model_call_audit` sink when STORE_BACKEND selects postgres
+    (auto+probe or strict); in-memory ring otherwise. RouteReceipt schema is unchanged."""
     global _sink
     if _sink is None:
-        _sink = InMemoryAuditSink()
+        from app.settings import get_settings
+        from app.stores import select_store_backend
+        s = get_settings()
+        if select_store_backend(s) == "postgres":
+            from app.stores.pg import PostgresAuditSink  # lazy: needs the 'stores' extra
+            _sink = PostgresAuditSink(s.postgres_dsn)
+        else:
+            _sink = InMemoryAuditSink()
     return _sink
+
+
+def reset_audit_sink() -> None:
+    global _sink
+    _sink = None

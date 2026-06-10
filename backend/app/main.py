@@ -23,8 +23,26 @@ log = get_logger("app")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     log.info("startup", inference_mode=s.inference_mode.value, no_network=s.no_network,
-             fast_ingestion_mode=s.fast_ingestion_mode)
+             fast_ingestion_mode=s.fast_ingestion_mode,
+             store_backend=s.store_backend, queue_backend=s.queue_backend,
+             index_backend=s.index_backend, graph_backend=s.graph_backend)
     yield
+    # shutdown — close infra drivers/clients (no-ops for in-memory backends, fail-soft).
+    from app.services.graph.store import close_graph_store
+    from app.services.indexing.index import close_index
+    from app.store import close_store
+    for target, closer in (("index", close_index), ("graph", close_graph_store),
+                           ("store", close_store)):
+        try:
+            closer()
+        except Exception as exc:  # noqa: BLE001 — shutdown must never crash the app
+            log.warning("shutdown_close_failed", target=target, error=str(exc))
+    try:
+        from app.stores.pg import dispose_engines
+        dispose_engines()   # shared SQLAlchemy pools (facts store / audit sink)
+    except ImportError:
+        pass  # 'stores' extra not installed — nothing pooled
+    log.info("shutdown_complete")
 
 
 app = FastAPI(
